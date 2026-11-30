@@ -45,6 +45,7 @@ const t = ((key: string, vars?: Record<string, string>) => {
   if (key === 'send.failed') return 'Could not post'
   if (key === 'send.noHuman') return 'No human occupant is configured'
   if (key === 'message.from') return `This answer is from ${vars?.name ?? ''}`
+  if (key === 'message.ai') return 'AI'
   if (key === 'thinking') return 'Deep diving'
   if (key === 'thinking.aria') return `${vars?.name ?? ''} is thinking`
   if (key === 'publish') return 'Push to room'
