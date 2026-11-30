@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ActorRosterSnapshot } from './actor-roster.ts'
 import { NS } from './locales.ts'
 import { roomMessageSide } from './message-side.ts'

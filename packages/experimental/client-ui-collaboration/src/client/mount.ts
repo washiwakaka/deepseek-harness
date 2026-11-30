@@ -26,7 +26,7 @@ import { collaborationMentionSource, roomMentionIds } from './mention-source.ts'
 import { branchInfoOf, leaveRoom, postBranchDraft, postRoomDraft, publishFromChild, removeOccupant, sendWithRoom } from './post-draft.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type CollaborationRoomKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Collaboration-room header, Chat-row, and composer-button copy. */
     'collaboration-room': CollaborationRoomKey
