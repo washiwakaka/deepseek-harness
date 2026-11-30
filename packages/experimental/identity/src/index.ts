@@ -31,6 +31,7 @@ import type {
   IdentityMembership,
   IdentityMethodInfo,
   IdentityMethodKind,
+  IdentitySeedAccount,
   LocalIdentityPrincipal,
 } from './types.ts'
 
@@ -83,12 +84,19 @@ export class IdentityService extends Service {
       name: z.string(),
     })).default([]),
     admins: z.array(z.string()).default([]),
+    seedAccounts: z.array(z.object({
+      id: z.string(),
+      password: z.string(),
+      name: z.string(),
+      role: z.union([z.const('admin'), z.const('member')]).default('member'),
+    })).default([]),
   })
 
   private readonly methods = new Map<string, IdentityMethodInfo>()
   private readonly accounts = new Map<string, IdentityAccountView>()
   private readonly seedLines: readonly IdentityLineView[]
   private readonly seedAdmins: readonly string[]
+  private readonly seedAccounts: readonly IdentitySeedAccount[]
   private lines: IdentityLineView[] = []
   /** Host-only calls share this account; Remote calls bind `sessions` instead. */
   private processAccount: IdentityAccountView | undefined
@@ -127,6 +135,33 @@ export class IdentityService extends Service {
       seedAdmins.push(id)
     }
     this.seedAdmins = seedAdmins
+    const seedAccounts: IdentitySeedAccount[] = []
+    const seenSeed = new Set<string>()
+    for (const row of config.seedAccounts ?? []) {
+      if (!isLocalUsername(row.id)) {
+        throw new IdentityError(
+          `identity seed account "${row.id}" needs a username-shaped id`,
+          'IDENTITY_INVALID_ARGUMENT',
+        )
+      }
+      if (!isLocalPassword(row.password)) {
+        throw new IdentityError(
+          `identity seed account "${row.id}" needs an 8–128 character password`,
+          'IDENTITY_INVALID_ARGUMENT',
+        )
+      }
+      const display = parseDisplayName(row.name)
+      if (display === undefined) {
+        throw new IdentityError(
+          `identity seed account "${row.id}" needs a 1–64 character name`,
+          'IDENTITY_INVALID_ARGUMENT',
+        )
+      }
+      if (seenSeed.has(row.id)) continue
+      seenSeed.add(row.id)
+      seedAccounts.push({ id: row.id, password: row.password, name: display, role: row.role ?? 'member' })
+    }
+    this.seedAccounts = seedAccounts
     this.lines = [...seed]
     // Remote calls shadow this with the caller Peer; Host-only reads stay undefined.
     if (!Object.hasOwn(this.ctx[Context.root].reflect.props, 'invocation')) {
@@ -144,7 +179,56 @@ export class IdentityService extends Service {
   protected async [Service.init](): Promise<void> {
     this.ctx.inject(['credentials'], () => {
       void this.reloadAccounts()
+        .then(() => this.provisionSeedAccounts())
+        .catch((error: unknown) => {
+          // Seed provisioning failure must not crash the Host.
+          console.error('[identity] seed account provisioning failed:', error)
+        })
     })
+  }
+
+  /**
+   * Ensure every Config seed account exists and matches the profile.
+   * Missing accounts are created; existing ones are updated to reflect the
+   * current config password, name, and role. Seed accounts are config-defined,
+   * not user-managed, so profile edits take effect on the next startup.
+   */
+  private async provisionSeedAccounts(): Promise<void> {
+    if (this.seedAccounts.length === 0) return
+    for (const account of this.seedAccounts) {
+      const hashed = await hashLocalPassword(account.password)
+      await this.mutateStore((users, lines) => {
+        const existingIndex = users.findIndex(user => user.id === account.id)
+        if (existingIndex >= 0) {
+          return {
+            lines,
+            users: users.map((user, i) => {
+              if (i !== existingIndex) return user
+              return {
+                ...user,
+                name: account.name,
+                salt: hashed.salt,
+                hash: hashed.hash,
+                n: hashed.n,
+                role: account.role ?? 'member',
+              }
+            }),
+          }
+        }
+        return {
+          lines,
+          users: [...users, {
+            id: account.id,
+            name: account.name,
+            salt: hashed.salt,
+            hash: hashed.hash,
+            n: hashed.n,
+            role: account.role ?? 'member',
+            memberships: [] as { lineId: string; modelIds: string[] }[],
+          }],
+        }
+      })
+    }
   }
 
   /**

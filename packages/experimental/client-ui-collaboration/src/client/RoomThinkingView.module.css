@@ -3,6 +3,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  /* Sit in the bubble column: 36px avatar + 10px rail gap of a room message. */
+  margin-left: 46px;
   --dsw-alias-label-shimmer: var(--dsw-alias-label-deep-diving-shimmer);
   color: var(--dsw-alias-label-deep-diving);
   font-size: calc(var(--dsh-content-font-size, 14px) - 2px);

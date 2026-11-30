@@ -92,12 +92,29 @@ export interface IdentityCatalogModel {
   readonly name: string
 }
 
+/** One seed account created on first startup when it does not yet exist. */
+export interface IdentitySeedAccount {
+  /** Username-shaped account id. */
+  readonly id: string
+  /** Plaintext password stored in the profile for easy discovery. Hashed before persisting. */
+  readonly password: string
+  /** Display name. */
+  readonly name: string
+  /** Role; defaults to `member`. */
+  readonly role?: 'admin' | 'member'
+}
+
 /** Deployment-varying identity plugin config. */
 export interface Config {
   /** Seed business lines written on first store create when none are stored yet. */
   readonly lines?: readonly IdentityLineView[]
   /** Usernames stored as admin when they register. A signed-in admin may also promote later accounts. */
   readonly admins?: readonly string[]
+  /**
+   * Accounts created automatically on startup when they do not yet exist.
+   * Passwords are plaintext in the profile for easy discovery and are hashed before persisting.
+   */
+  readonly seedAccounts?: readonly IdentitySeedAccount[]
 }
 
 /**

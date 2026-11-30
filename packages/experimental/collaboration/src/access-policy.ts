@@ -186,6 +186,25 @@ const ADMIN_GLOBAL_ACTIONS: readonly RemoteAccessAction[] = [
 
 const SEED_ADMIN_GLOBAL_ACTIONS: readonly RemoteAccessAction[] = [
   'identity/setAccountCapabilities',
+  'settings/describe',
+  'settings/mutate',
+  'settings/replace',
+  'settings/openSettingsDocument',
+  'settings/openAgentPresetDirectory',
+  'credentials/describe',
+  'credentials/mutate',
+  'credentials/replace',
+  'pluginManager/listBundles',
+  'pluginManager/installBundle',
+  'pluginManager/removeBundle',
+  'pluginManager/setPlugin',
+  'pluginManager/setBundle',
+  'pluginManager/listVersionExemptions',
+  'pluginManager/setVersionExemption',
+  'pluginMarket/list',
+  'pluginMarket/install',
+  'pluginMarket/search',
+  'pluginMarket/refresh',
 ]
 
 const CAPABILITY_GLOBAL_ACTIONS: Readonly<Record<IdentityCapability, readonly RemoteAccessAction[]>> = {

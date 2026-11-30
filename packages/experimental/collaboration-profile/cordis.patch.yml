@@ -3,18 +3,31 @@
 # Source-launch shortcut:
 #   pnpm dsh web --patch packages/experimental/collaboration-profile/cordis.patch.yml
 # Sign in from the sidebar chip above New session. Clients call listActors and listMentionModels for Settings `@` models.
+#
+# Default accounts (change passwords here before first use):
+#   superadmin / Superadmin123  — seed super admin, cannot be demoted
+#   admin      / Admin12345    — admin
 
 - insert:
     - id: identity
       name: '@deepseek-ai/dsh-experimental-identity'
       config:
         admins:
-          - admin
+          - superadmin
         lines:
           - id: core
             name: Core
           - id: guest
             name: Guest
+        seedAccounts:
+          - id: superadmin
+            password: Superadmin123
+            name: Super Admin
+            role: admin
+          - id: admin
+            password: Admin12345
+            name: Admin
+            role: admin
 
     - id: identity-oauth-github
       name: '@deepseek-ai/dsh-experimental-identity-oauth-github'
