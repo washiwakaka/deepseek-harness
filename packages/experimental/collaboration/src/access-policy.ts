@@ -213,6 +213,9 @@ const SEED_ADMIN_GLOBAL_ACTIONS: readonly RemoteAccessAction[] = [
   'pluginMarket/install',
   'pluginMarket/search',
   'pluginMarket/refresh',
+  'pluginMarket/listIndexes',
+  'pluginMarket/setIndexes',
+  'pluginMarket/readEntryDetail',
 ]
 
 const CAPABILITY_GLOBAL_ACTIONS: Readonly<Record<IdentityCapability, readonly RemoteAccessAction[]>> = {
