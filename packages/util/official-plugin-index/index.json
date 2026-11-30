@@ -1,0 +1,680 @@
+{
+  "format": 1,
+  "title": {
+    "en": "DeepSeek Harness Official Plugins",
+    "zh": "DeepSeek Harness 官方插件"
+  },
+  "description": {
+    "en": "Official plugin bundles for DeepSeek Harness",
+    "zh": "DeepSeek Harness 官方插件包"
+  },
+  "metadata": {
+    "categories": {
+      "productivity": {
+        "title": {
+          "en": "Productivity",
+          "zh": "生产力"
+        }
+      },
+      "integration": {
+        "title": {
+          "en": "Integration",
+          "zh": "集成"
+        }
+      },
+      "experimental": {
+        "title": {
+          "en": "Experimental",
+          "zh": "实验性"
+        }
+      },
+      "ui": {
+        "title": {
+          "en": "User Interface",
+          "zh": "用户界面"
+        }
+      }
+    },
+    "labels": {
+      "official": {
+        "title": {
+          "en": "Official",
+          "zh": "官方"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "@deepseek-ai/dsh-experimental-collaboration-profile",
+      "title": {
+        "en": "Collaboration Room",
+        "zh": "协作房间"
+      },
+      "description": {
+        "en": "Multi-user collaboration rooms with AI branch publishing and access control",
+        "zh": "多用户协作房间，支持 AI 分支发布和访问控制"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/collaboration-profile",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/collaboration-profile"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": ["collaboration", "multi-user", "room", "ai"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+      "title": {
+        "en": "Custom Plugin Indexes",
+        "zh": "自定义插件索引"
+      },
+      "description": {
+        "en": "Enable custom plugin indexes and the Discover tab",
+        "zh": "启用自定义插件索引和发现页面"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/plugin-market-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/plugin-market-bundle"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": ["plugin", "market", "discover"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-search",
+      "title": {
+        "en": "Session Search",
+        "zh": "会话搜索"
+      },
+      "description": {
+        "en": "Full-text search across session content",
+        "zh": "跨会话内容全文搜索"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/session-search",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/session-search"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": ["search", "session", "full-text"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
+      "title": {
+        "en": "Voice Input",
+        "zh": "语音输入"
+      },
+      "description": {
+        "en": "Speech-to-text input for sessions",
+        "zh": "会话语音转文字输入"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/voice-input-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/voice-input-bundle"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": ["voice", "input", "speech", "stt"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud-bundle",
+      "title": {
+        "en": "Read Aloud",
+        "zh": "朗读"
+      },
+      "description": {
+        "en": "Text-to-speech for assistant responses",
+        "zh": "助手回复文字转语音"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/read-aloud-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/read-aloud-bundle"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": ["tts", "speech", "read-aloud", "audio"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
+      "title": {
+        "en": "Terminal",
+        "zh": "终端"
+      },
+      "description": {
+        "en": "Integrated terminal for command execution",
+        "zh": "集成终端用于命令执行"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/terminal-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/terminal-bundle"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": ["terminal", "shell", "command"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "title": {
+        "en": "Timeline",
+        "zh": "时间线"
+      },
+      "description": {
+        "en": "Visual timeline for session events",
+        "zh": "会话事件可视化时间线"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/timeline",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/timeline"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": ["timeline", "visualization", "events"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "title": {
+        "en": "Live Share",
+        "zh": "实时共享"
+      },
+      "description": {
+        "en": "Share sessions with remote viewers in real-time",
+        "zh": "与远程查看者实时共享会话"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/liveshare",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/liveshare"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": ["share", "collaboration", "remote", "live"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-worktree",
+      "title": {
+        "en": "Worktree Tool",
+        "zh": "工作树工具"
+      },
+      "description": {
+        "en": "Git worktree management tool for agents",
+        "zh": "Agent 的 Git 工作树管理工具"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/tool-worktree",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/tool-worktree"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": ["git", "worktree", "tool"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-chat-import",
+      "title": {
+        "en": "DeepSeek Chat Import",
+        "zh": "DeepSeek Chat 导入"
+      },
+      "description": {
+        "en": "Import conversations from DeepSeek Chat exports",
+        "zh": "从 DeepSeek Chat 导出文件导入对话"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/deepseek-chat-import",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/deepseek-chat-import"
+      },
+      "metadata": {
+        "category": "integration",
+        "keywords": ["import", "deepseek", "chat", "export"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+      "title": {
+        "en": "Office Frame Forwarding",
+        "zh": "Office 框架转发"
+      },
+      "description": {
+        "en": "Office document rendering and editing in frames",
+        "zh": "在框架中渲染和编辑 Office 文档"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/office-frame-forwarding-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/office-frame-forwarding-bundle"
+      },
+      "metadata": {
+        "category": "integration",
+        "keywords": ["office", "document", "frame"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+      "title": {
+        "en": "CoT Translation",
+        "zh": "思维链翻译"
+      },
+      "description": {
+        "en": "Translate chain-of-thought reasoning",
+        "zh": "翻译思维链推理过程"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/cot-translation-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/cot-translation-bundle"
+      },
+      "metadata": {
+        "category": "experimental",
+        "keywords": ["translation", "cot", "reasoning"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-auto-review",
+      "title": {
+        "en": "Auto Review",
+        "zh": "自动审查"
+      },
+      "description": {
+        "en": "Automatic code review for agent outputs",
+        "zh": "Agent 输出的自动代码审查"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/auto-review",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/auto-review"
+      },
+      "metadata": {
+        "category": "experimental",
+        "keywords": ["review", "code", "automatic"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector-profile",
+      "title": {
+        "en": "Session Inspector",
+        "zh": "会话检查器"
+      },
+      "description": {
+        "en": "Debug and inspect session internals",
+        "zh": "调试和检查会话内部状态"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/inspector-profile",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/inspector-profile"
+      },
+      "metadata": {
+        "category": "experimental",
+        "keywords": ["inspector", "debug", "session"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-bundle",
+      "title": {
+        "en": "Forge",
+        "zh": "锻造"
+      },
+      "description": {
+        "en": "Advanced agent composition and workflows",
+        "zh": "高级 Agent 组合和工作流"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/forge-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/forge-bundle"
+      },
+      "metadata": {
+        "category": "experimental",
+        "keywords": ["forge", "workflow", "agent"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+      "title": {
+        "en": "Badge Skill",
+        "zh": "徽章技能"
+      },
+      "description": {
+        "en": "Custom skill badges for agents",
+        "zh": "Agent 的自定义技能徽章"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/badge-skill-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/badge-skill-bundle"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": ["badge", "skill", "ui"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      "title": {
+        "en": "Session Titles",
+        "zh": "会话标题"
+      },
+      "description": {
+        "en": "AI-generated session titles",
+        "zh": "AI 生成的会话标题"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/session-titles-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/session-titles-bundle"
+      },
+      "metadata": {
+        "category": "ui",
+        "keywords": ["title", "session", "ai"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-ralph-bundle",
+      "title": {
+        "en": "Ralph",
+        "zh": "Ralph"
+      },
+      "description": {
+        "en": "Experimental agent enhancement bundle",
+        "zh": "实验性 Agent 增强包"
+      },
+      "author": "DeepSeek",
+      "homepage": "https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/experimental/ralph-bundle",
+      "repository": {
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "directory": "packages/experimental/ralph-bundle"
+      },
+      "metadata": {
+        "category": "experimental",
+        "keywords": ["ralph", "experimental", "agent"],
+        "labels": ["official"],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.2.3-alpha.3",
+          "publishTimestamp": 1732953600,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3"
+          }
+        }
+      ]
+    }
+  ]
+}
