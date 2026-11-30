@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import {
   Button, Checkbox, IconUserOutlineRegular, Input, Modal, SegmentedTabs,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { IdentityAccountView, IdentityCapability } from '@deepseek-ai/dsh-experimental-api-identity/types'
 import type { IdentitySessionSnapshot } from './session.ts'
 import { NS, type IdentityUiKey } from './locales.ts'

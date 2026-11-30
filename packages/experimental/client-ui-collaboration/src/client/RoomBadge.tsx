@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ActorRosterSnapshot } from './actor-roster.ts'
 import { occupantName } from './actor-roster.ts'

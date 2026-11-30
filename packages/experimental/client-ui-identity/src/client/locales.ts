@@ -389,3 +389,10 @@ export const pt = {
   'cap.cordis': 'Cordis',
   'sessions.hint': 'Administradores veem todas as sessões na barra lateral e podem adicionar, renomear ou excluir espaços de trabalho. Marque Admin para promover um usuário posterior. Marque Workspace para que esse usuário possa adicionar espaços de trabalho.',
 } satisfies Record<keyof typeof en, string>
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap {
+    /** Account chip, sign-in modal, and line/model management. */
+    'local-identity': IdentityUiKey
+  }
+}

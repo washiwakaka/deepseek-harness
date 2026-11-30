@@ -277,3 +277,10 @@ export const pt = {
   'publish.replyBranchDone': 'Esta resposta está no ramo pai',
   'publish.failed': 'Não foi possível publicar',
 } satisfies Record<keyof typeof en, string>
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap {
+    /** Collaboration room badge, composer controls, and chat rows. */
+    'collaboration-room': CollaborationRoomKey
+  }
+}

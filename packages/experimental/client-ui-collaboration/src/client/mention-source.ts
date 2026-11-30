@@ -1,6 +1,6 @@
 /** `@` source that lists room humans and Settings models above the built-in reference groups. */
 
-import { IconSparkleRegular, IconUserOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconSparkleRegular, IconUserOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import type {
   InputTriggerCandidate,
