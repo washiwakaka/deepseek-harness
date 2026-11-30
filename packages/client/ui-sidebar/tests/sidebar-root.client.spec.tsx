@@ -140,7 +140,7 @@ function mountShell({ collapsed = false, width = 300, drawer = false, shortcuts 
 
 describe('SidebarRoot shell', () => {
   it('puts navigation and workspaces in one viewport without scrolling primary controls or the footer', () => {
-    mountShell({ panels: [{ id: 'notes' as SidebarPanelMetadata['id'], order: 1, label: 'Notes' }] })
+    mountShell()
     const viewport = document.querySelector('[data-sidebar-scrollport]')!
     expect(viewport.contains(screen.getByRole('navigation'))).toBe(true)
     expect(viewport.contains(screen.getByTestId('region'))).toBe(true)
@@ -164,9 +164,9 @@ describe('SidebarRoot shell', () => {
 
   it('hands the section a stable scroller hook bound to this sidebar viewport', () => {
     const shell = mountShell()
-    const scroller = shell.regionContext().useSectionScroller()
+    const scroller = shell.regionOwner().useSectionScroller()
     shell.rerender({ width: 320 })
-    expect(shell.regionContext().useSectionScroller()).toBe(scroller)
+    expect(shell.regionOwner().useSectionScroller()).toBe(scroller)
     const viewport = document.querySelector<HTMLDivElement>('[data-sidebar-scrollport]')!
     const unbound = new WheelEvent('wheel', { deltaY: 40, cancelable: true })
     viewport.dispatchEvent(unbound)
