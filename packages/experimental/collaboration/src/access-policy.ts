@@ -546,9 +546,13 @@ function signedGlobalActions(
   add(SIGNED_GLOBAL_ACTIONS)
   if (account.admin) add(ADMIN_GLOBAL_ACTIONS)
   if (account.seedAdmin) {
-    add(SEED_ADMIN_GLOBAL_ACTIONS)
+    // Seed admin has all permissions from all registered remotes
+    if (fullGlobalActions !== undefined) {
+      add(fullGlobalActions())
+    }
+    // Also add all capability groups to ensure complete coverage
     for (const group of Object.values(CAPABILITY_GLOBAL_ACTIONS)) add(group)
-    if (fullGlobalActions !== undefined) add(fullGlobalActions())
+    add(SEED_ADMIN_GLOBAL_ACTIONS)
   } else {
     for (const cap of account.capabilities ?? []) {
       add(CAPABILITY_GLOBAL_ACTIONS[cap])
