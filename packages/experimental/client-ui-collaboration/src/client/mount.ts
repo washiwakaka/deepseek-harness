@@ -254,6 +254,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
       return {
         roomId: info.roomId,
         actorId: info.actorId,
+        ...info.ownerId === undefined ? {} : { ownerId: info.ownerId },
         ...info.cwd === undefined ? {} : { cwd: info.cwd },
         ...info.workspaceId === undefined ? {} : { workspaceId: info.workspaceId },
       }

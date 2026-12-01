@@ -1127,4 +1127,113 @@ describe('collaboration-room views', () => {
     fireEvent.click(chip)
     expect(openSession).toHaveBeenCalledWith(feBranch)
   })
+
+  it('hides room occupant controls in the header badge while viewing a branch', () => {
+    const roomId = SessionId('room')
+    const branchId = SessionId('child-1')
+    const list = {
+      ids: [roomId, branchId],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: {} },
+        [branchId]: { id: branchId, parentId: roomId, cwd: '/fe', retainedBy: { mainView: 1 } },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [roomId]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: { k: branchId },
+              childOwners: { [branchId]: 'alice' },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+        [branchId]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: {},
+              childOwners: {},
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [branchId] },
+      ],
+    }
+    render(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true })}
+      useSessions={selectList(list)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'alice', cwd: '/fe', workspaceId: 'ws-fe' }))}
+      setBranchWorkspace={vi.fn()}
+    /> as never)
+    expect(screen.getByRole('combobox', { name: 'workspace.branchAria' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Remove Bob from the room' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Leave room' })).toBeNull()
+  })
+
+  it('skips self-referencing chips and does not mislabel same-workspace room branches inside a cross-workspace branch', () => {
+    const roomId = SessionId('room')
+    const sameWsBranch = SessionId('child-same')
+    const crossWsBranch = SessionId('child-fe')
+    const list = {
+      ids: [roomId, sameWsBranch, crossWsBranch],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: {} },
+        [sameWsBranch]: { id: sameWsBranch, parentId: roomId, title: 'Flash 分叉 · Alice', displayTitle: 'Flash 分叉 · Alice', retainedBy: {} },
+        [crossWsBranch]: { id: crossWsBranch, parentId: roomId, title: 'Plus 分叉 · Alice', displayTitle: 'Plus 分叉 · Alice', retainedBy: { mainView: 1 } },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [crossWsBranch]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: { a: sameWsBranch, b: crossWsBranch },
+              childOwners: { [sameWsBranch]: 'alice', [crossWsBranch]: 'alice' },
+              childWorkspaces: { [crossWsBranch]: 'ws-fe' },
+              messageBranches: { '0': [sameWsBranch, crossWsBranch] },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId, sameWsBranch] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [crossWsBranch] },
+      ],
+    }
+    render(<MessageView
+      t={t}
+      node={messageNode({ actorId: 'alice', name: 'Alice', kind: 'human', text: '@Flash check' })}
+      openSession={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useRoomSessions={selectList(list)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+    /> as never)
+    const chips = screen.getAllByRole('button', { name: 'branch.open' })
+    expect(chips.map(el => el.textContent)).toEqual(['Flash 分叉 · Alice'])
+  })
 })
