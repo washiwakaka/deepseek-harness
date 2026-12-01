@@ -277,6 +277,7 @@ describe('collaboration identity posts', () => {
     await rootCtx.plugin(IdentityService, { admins: ['root'] })
     rootCtx.provide('typert', {
       remotes: { list: () => [{ namespace: 'settings', method: 'describe' }] },
+      local: { list: () => [{ namespace: 'llm', method: 'listProviders' }] },
     })
     await rootCtx.plugin(CollaborationService, { actors: [] })
     await rootCtx.plugin(RemoteAccessService)
@@ -286,6 +287,13 @@ describe('collaboration identity posts', () => {
     expect(rootCtx.remoteAccess.decide({
       principal: { kind: 'local-identity', browserSessionId: 'peer-root' },
       action: 'settings/describe',
+      resources: [{ kind: 'global' }],
+    }).kind).toBe('allow')
+    // Locally registered invocations (llm, web, plugin-inventory) are part
+    // of the seed admin's full Host access, not just consumer Remotes.
+    expect(rootCtx.remoteAccess.decide({
+      principal: { kind: 'local-identity', browserSessionId: 'peer-root' },
+      action: 'llm/listProviders',
       resources: [{ kind: 'global' }],
     }).kind).toBe('allow')
   })
