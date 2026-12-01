@@ -295,7 +295,14 @@ export class CollaborationService extends Service {
         occupancy: sessionId => this.occupancyOf(sessionId),
         fullGlobalActions: () => {
           const actions: RemoteAccessAction[] = [...SEED_ADMIN_FORWARDED_EVENTS]
-          for (const descriptor of this.ctx.get('typert')?.remotes.list() ?? []) {
+          // Callable endpoints live in two registries: consumer-selected
+          // Remotes and the Host's own local invocations (llm, web, and
+          // plugin-inventory register locally). A seed admin gets both.
+          const typert = this.ctx.get('typert')
+          for (const descriptor of typert?.remotes?.list() ?? []) {
+            actions.push(`${descriptor.namespace}/${descriptor.method}`)
+          }
+          for (const descriptor of typert?.local?.list() ?? []) {
             actions.push(`${descriptor.namespace}/${descriptor.method}`)
           }
           return actions
