@@ -948,15 +948,25 @@ describe('collaboration-room views', () => {
     })
   })
 
-  it('lets the user choose a target workspace when posting from a room with multiple workspaces', () => {
+  it('lets the user choose an existing or newly created folder workspace via workspace.picker', () => {
     const selectWorkspace = vi.fn()
     const workspaces = {
       items: [
         { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [SessionId('room')] },
-        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [] },
-        { workspaceId: 'ws-be', title: 'Backend', path: '/be', sessionIds: [] },
       ],
     }
+    const renderFactorySlot = vi.fn((
+      name: string,
+      input: { open: boolean; onPick: (id: string) => void; onClose: () => void },
+    ) => {
+      if (name !== 'workspace.picker' || !input.open) return null
+      return (
+        <div role="menu">
+          <button type="button" onClick={() => { input.onPick('ws-new-folder') }}>Add folder</button>
+          <button type="button" onClick={() => { input.onPick('ws-docs') }}>Docs</button>
+        </div>
+      )
+    })
     render(<PostButton
       t={t}
       useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello', phase: 'plain' }))}
@@ -971,15 +981,19 @@ describe('collaboration-room views', () => {
       useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
       useSessions={selectList()}
       useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot}
     /> as never)
-    const combo = screen.getByRole('combobox', { name: 'workspace.targetAria' })
-    fireEvent.change(combo, { target: { value: 'ws-fe' } })
-    expect(selectWorkspace).toHaveBeenCalledWith('ws-fe')
-    fireEvent.change(combo, { target: { value: '' } })
+    const trigger = screen.getByRole('button', { name: 'workspace.targetAria' })
+    expect(trigger.textContent).toContain('Docs')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
+    expect(selectWorkspace).toHaveBeenCalledWith('ws-new-folder')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Docs' }))
     expect(selectWorkspace).toHaveBeenCalledWith(undefined)
   })
 
-  it('switches the active workspace of an owned branch from the header badge and reports errors', async () => {
+  it('switches the active workspace of an owned branch via workspace.picker and reports errors', async () => {
     const branchId = SessionId('child-1')
     const list = {
       ids: [SessionId('room'), branchId],
@@ -1011,25 +1025,40 @@ describe('collaboration-room views', () => {
     const setBranchWorkspace = vi.fn()
       .mockResolvedValueOnce({ workspaceId: 'ws-be', cwd: '/be' })
       .mockRejectedValueOnce(new Error('missing dir'))
+    const renderFactorySlot = vi.fn((
+      name: string,
+      input: { open: boolean; onPick: (id: string) => void; onClose: () => void },
+    ) => {
+      if (name !== 'workspace.picker' || !input.open) return null
+      return (
+        <div role="menu">
+          <button type="button" onClick={() => { input.onPick('ws-be') }}>Backend</button>
+          <button type="button" onClick={() => { input.onPick('ws-docs') }}>Docs</button>
+        </div>
+      )
+    })
     render(<Badge
       t={t}
       selectHuman={vi.fn()}
       useActors={selectRoster({ actors: humans, selectedHumanId: 'bob', localAccounts: true })}
       useSessions={selectList(list)}
       useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot}
       leave={vi.fn(async () => {})}
       removeOccupant={vi.fn(async () => {})}
       branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'bob', cwd: '/fe', workspaceId: 'ws-fe' }))}
       setBranchWorkspace={setBranchWorkspace}
     /> as never)
-    const combo = screen.getByRole('combobox', { name: 'workspace.branchAria' })
-    expect(combo).toHaveProperty('value', 'ws-fe')
-    fireEvent.change(combo, { target: { value: 'ws-be' } })
+    const trigger = screen.getByRole('button', { name: 'workspace.branchAria' })
+    expect(trigger.textContent).toContain('Frontend')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Backend' }))
     await vi.waitFor(() => {
       expect(setBranchWorkspace).toHaveBeenCalledWith(branchId, 'ws-be')
-      expect(combo).toHaveProperty('value', 'ws-be')
+      expect(trigger.textContent).toContain('Backend')
     })
-    fireEvent.change(combo, { target: { value: 'ws-docs' } })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Docs' }))
     await vi.waitFor(() => {
       expect(screen.getByText('missing dir')).toBeTruthy()
     })
@@ -1069,13 +1098,14 @@ describe('collaboration-room views', () => {
       useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true })}
       useSessions={selectList(list)}
       useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={() => null}
       leave={vi.fn(async () => {})}
       removeOccupant={vi.fn(async () => {})}
       branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'bob', cwd: '/fe', workspaceId: 'ws-fe' }))}
       setBranchWorkspace={vi.fn()}
     /> as never)
     await vi.waitFor(() => {
-      expect(screen.queryByRole('combobox', { name: 'workspace.branchAria' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'workspace.branchAria' })).toBeNull()
     })
   })
 
@@ -1179,12 +1209,13 @@ describe('collaboration-room views', () => {
       useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true })}
       useSessions={selectList(list)}
       useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={() => null}
       leave={vi.fn(async () => {})}
       removeOccupant={vi.fn(async () => {})}
       branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'alice', cwd: '/fe', workspaceId: 'ws-fe' }))}
       setBranchWorkspace={vi.fn()}
     /> as never)
-    expect(screen.getByRole('combobox', { name: 'workspace.branchAria' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'workspace.branchAria' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Remove Bob from the room' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Leave room' })).toBeNull()
   })
