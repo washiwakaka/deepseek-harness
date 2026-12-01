@@ -53,31 +53,45 @@ export const Config: z<Config> = z.object({
  * @param ctx - plugin scope owning the shared Peer and registrations.
  * @param config - validated browser and API cookie lifetime.
  */
+/** Browser-principal factory shared by every Token instance in one Host composition. */
+const principalHolders = new WeakMap<Context, { factory: BrowserPrincipalFactory | undefined }>()
+
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const auth = await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays)
   const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const apiPeers = new Map<PeerScope['id'], PeerScope>()
   const browserPeers = new Map<PeerId, PeerScope>()
-  let browserPrincipal: BrowserPrincipalFactory | undefined
-  ctx.provide('authentication.browserPrincipal', {
-    register: (factory) => {
-      browserPrincipal = factory
-      return () => { if (browserPrincipal === factory) browserPrincipal = undefined }
-    },
-  })
+  // Isolated WebServer compositions may apply Token again under the same
+  // root; the registry is a root service, so provide it once and share the
+  // factory holder instead of registering the service twice.
+  const root = ctx[Context.root]
+  let holder = principalHolders.get(root)
+  if (holder === undefined) {
+    holder = { factory: undefined }
+    principalHolders.set(root, holder)
+  }
+  const shared = holder
+  if (ctx.get('authentication.browserPrincipal') === undefined) {
+    ctx.provide('authentication.browserPrincipal', {
+      register: (factory) => {
+        shared.factory = factory
+        return () => { if (shared.factory === factory) shared.factory = undefined }
+      },
+    })
+  }
   ctx.connection.authentication.register({
     authenticate(request) {
       const secure = ctx.get('webServer')?.protocol === 'https:'
       const browserId = auth.authenticateBrowser(request, secure)
       if (browserId !== undefined) {
-        if (browserPrincipal === undefined) return peer
+        if (shared.factory === undefined) return peer
         let sessionPeer = browserPeers.get(browserId)
         if (sessionPeer?.signal.aborted === true) {
           browserPeers.delete(browserId)
           sessionPeer = undefined
         }
         if (sessionPeer === undefined) {
-          sessionPeer = ctx.connection.createPeer({ principal: browserPrincipal(browserId), id: browserId })
+          sessionPeer = ctx.connection.createPeer({ principal: shared.factory(browserId), id: browserId })
           browserPeers.set(browserId, sessionPeer)
         }
         return sessionPeer
