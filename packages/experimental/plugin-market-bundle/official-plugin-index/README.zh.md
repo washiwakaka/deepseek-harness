@@ -1,5 +1,7 @@
 # DeepSeek Harness 官方插件索引
 
+[English](README.md) | 中文
+
 本目录包含 DeepSeek Harness 的官方插件索引文件。
 
 ## 使用方式
@@ -17,12 +19,12 @@
 如果需要手动添加官方索引，可以在 **发现** 页面点击 **添加索引**，输入以下 URL：
 
 ```
-https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/packages/util/official-plugin-index/index.json
+https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/packages/experimental/plugin-market-bundle/official-plugin-index/index.json
 ```
 
 ## 索引格式
 
-索引文件遵循 [MarketIndex](../plugin-market-index/src/types.ts) 格式规范：
+索引文件遵循 [MarketIndex](../../../util/plugin-market-index/src/types.ts) 格式规范：
 
 - `format`: 索引格式版本（当前为 `1`）
 - `title`: 索引标题（支持多语言）

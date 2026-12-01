@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/plugin-market-bundle/official-plugin-index/README.md
+/deepseek-harness-official-plugin-index:
+  en: 3cddf9bafabf2ee2
+  zh: 62fe4ea3118efb05
+/deepseek-harness-official-plugin-index/usage:
+  en: 63bfd61a0561b255
+  zh: b86e34a4155e44fa
+/deepseek-harness-official-plugin-index/usage/automatic-loading-recommended:
+  en: da9bbbb546f38cb9
+  zh: b8b4a0e08d09431f
+/deepseek-harness-official-plugin-index/usage/manual-addition:
+  en: 253ebe10c68aa2a1
+  zh: e444018246484ed7
+/deepseek-harness-official-plugin-index/index-format:
+  en: d3a59aa0a568a10d
+  zh: 1768d8c6d7968cc2
+/deepseek-harness-official-plugin-index/included-plugins:
+  en: defc0c4ee1ee4220
+  zh: d4e86b4459ff552f
+/deepseek-harness-official-plugin-index/included-plugins/productivity:
+  en: 31a5951189328ba7
+  zh: 58c655ca7616ceeb
+/deepseek-harness-official-plugin-index/included-plugins/user-interface:
+  en: a3d1d837cb330cf1
+  zh: 4559e12631dbedca
+/deepseek-harness-official-plugin-index/included-plugins/integrations:
+  en: b12e003ae2c5c20f
+  zh: 0a74edf2c2bb19c6
+/deepseek-harness-official-plugin-index/included-plugins/experimental:
+  en: 265f46088f91d8fc
+  zh: 48fd3112835c29dd
+/deepseek-harness-official-plugin-index/updating-the-index:
+  en: edbe5f267445a7bf
+  zh: 76ebcfc3aa1d2cc8
+/deepseek-harness-official-plugin-index/contributing-a-plugin:
+  en: 3c276835cadb666b
+  zh: ab70b4bb62340c12
