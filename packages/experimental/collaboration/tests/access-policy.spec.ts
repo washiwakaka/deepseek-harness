@@ -335,7 +335,13 @@ describe('local-identity session access policy', () => {
       'settings/describe',
       'credentials/describe',
       'dynamicCordisRunner/inventory',
+      'pluginInventory/list',
+      'pluginManager/setBundleEnabled',
+      'pluginManager/setPluginEnabled',
       'workspace/create',
+    ]))
+    expect(actionsOf(policy, ADMIN, 'global')).not.toEqual(expect.arrayContaining([
+      'pluginInventory/list',
     ]))
     expect(allows(policy, ALICE, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
     expect(allows(policy, ADMIN, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
