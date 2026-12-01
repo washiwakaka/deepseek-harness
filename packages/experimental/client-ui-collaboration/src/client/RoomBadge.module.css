@@ -126,9 +126,12 @@
 }
 
 .workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
   height: 24px;
-  max-width: 144px;
+  max-width: 156px;
   padding: 0 8px;
   border: none;
   border-radius: var(--dsw-radius-sm);
@@ -137,7 +140,13 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 20px;
-  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .workspace:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-solid);
+  }
 }
 
 .workspace:focus-visible {
@@ -148,4 +157,10 @@
 .workspace:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.workspaceTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

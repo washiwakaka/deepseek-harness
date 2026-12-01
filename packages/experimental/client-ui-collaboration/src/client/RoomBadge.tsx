@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import {
+  IconChevronDownOutlineRegular, IconFolderCloseRegular, IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { occupantName } from './actor-roster.ts'
@@ -38,6 +42,7 @@ export interface RoomBadgeInjected {
 /** Full props of the collaboration-room header leading control. */
 export type RoomBadgeProps =
   PropsRuntime<'conversation.header.leading'>
+  & Partial<PropsRenderFactories>
   & Omit<InjectFace<RoomBadgeInjected>, 'useWorkspaceList'>
   & Partial<Pick<InjectFace<RoomBadgeInjected>, 'useWorkspaceList'>>
   & PropsLocale<typeof NS>
@@ -92,7 +97,7 @@ function basenameOf(path: string): string {
 /** Marker that the overlay loaded, plus the Config human switch, room members, and branch workspace switcher. */
 export function RoomBadge({
   t, selectHuman, leave, removeOccupant, branchInfo, setBranchWorkspace,
-  useActors, useSessions, useWorkspaceList = emptyWorkspacesHook,
+  useActors, useSessions, useWorkspaceList = emptyWorkspacesHook, renderFactorySlot,
 }: RoomBadgeProps) {
   const actors = useActors(snapshot => snapshot.actors)
   const snapshot = useActors(value => value)
@@ -113,6 +118,8 @@ export function RoomBadge({
     cwd: string
   } | null>(null)
   const [switching, setSwitching] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const workspaceAnchor = useRef<HTMLButtonElement>(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -122,6 +129,7 @@ export function RoomBadge({
   const rememberedBranch = mainSessionId !== undefined && branchIds.includes(mainSessionId)
   useEffect(() => {
     setError(null)
+    setPickerOpen(false)
     if (mainSessionId === undefined || selectedHumanId === undefined || branchInfo === undefined) {
       setQueriedBranch(null)
       return
@@ -207,27 +215,37 @@ export function RoomBadge({
             ))}
           </select>
         )}
-      {onOwnedBranch && setBranchWorkspace !== undefined && workspaceItems.length > 0 && (
+      {onOwnedBranch && setBranchWorkspace !== undefined && renderFactorySlot !== undefined && (
         <span className={css.workspaceSwitch}>
           <span className={css.workspaceLabel}>{t('workspace.branchLabel')}</span>
-          <select
+          <button
+            ref={workspaceAnchor}
+            type="button"
             className={css.workspace}
             aria-label={t('workspace.branchAria')}
-            value={activeWorkspaceId ?? ''}
+            aria-haspopup="menu"
+            aria-expanded={pickerOpen}
+            title={activeCwd}
             disabled={switching}
-            onChange={(event) => { switchWorkspace(event.target.value) }}
+            onClick={() => { setPickerOpen(open => !open) }}
           >
-            {activeWorkspaceId === undefined && (
-              <option value="" disabled>
-                {activeCwd === undefined ? t('workspace.branchLabel') : basenameOf(activeCwd)}
-              </option>
-            )}
-            {workspaceItems.map(workspace => (
-              <option key={workspace.workspaceId} value={workspace.workspaceId}>
-                {workspace.title}
-              </option>
-            ))}
-          </select>
+            <IconFolderCloseRegular size={13} />
+            <span className={css.workspaceTitle}>
+              {workspaceItems.find(item => item.workspaceId === activeWorkspaceId)?.title
+                ?? (activeCwd === undefined ? t('workspace.branchLabel') : basenameOf(activeCwd))}
+            </span>
+            <IconChevronDownOutlineRegular size={12} />
+          </button>
+          {renderFactorySlot('workspace.picker', {
+            open: pickerOpen,
+            anchorRef: workspaceAnchor,
+            selectedId: activeWorkspaceId as WorkspaceId | undefined,
+            onPick: (pickedId) => {
+              setPickerOpen(false)
+              switchWorkspace(pickedId)
+            },
+            onClose: () => { setPickerOpen(false) },
+          })}
         </span>
       )}
       {room !== undefined && !onAnyBranch && (

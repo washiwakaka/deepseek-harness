@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconSendOutlineRegular, IconUsersOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import {
+  IconChevronDownOutlineRegular, IconFolderCloseRegular, IconSendOutlineRegular, IconUsersOutlineRegular, Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
@@ -33,6 +37,7 @@ export interface RoomPostInjected {
 /** Full props of the compact room-post control before the composer Send button. */
 export type RoomPostButtonProps =
   PropsRuntime<'conversation.input.right'>
+  & Partial<PropsRenderFactories>
   & Omit<InjectFace<RoomPostInjected>, 'useWorkspaceList'>
   & Partial<Pick<InjectFace<RoomPostInjected>, 'useWorkspaceList'>>
   & PropsLocale<typeof NS>
@@ -54,7 +59,7 @@ function sendErrorCopy(reason: unknown, t: RoomPostButtonProps['t']): string {
  */
 export function RoomPostButton({
   useInput, inputActions, sessionId, post, promptWithRoom, publish, branchInfo, selectWorkspace, thinking,
-  useActors, useSessions, useWorkspaceList = emptyWorkspacesHook, t,
+  useActors, useSessions, useWorkspaceList = emptyWorkspacesHook, renderFactorySlot, t,
 }: RoomPostButtonProps) {
   const draft = useInput(s => s.draft)
   const phase = useInput(s => s.phase)
@@ -65,9 +70,15 @@ export function RoomPostButton({
   const selectedWorkspaceId = useActors(snapshot => snapshot.selectedWorkspaceId)
   const workspaceItems = useWorkspaceList(snapshot => snapshot.items)
   const roomWorkspace = workspaceItems.find(item => item.sessionIds.includes(sessionId))
-  const otherWorkspaces = roomWorkspace === undefined
-    ? workspaceItems
-    : workspaceItems.filter(item => item.workspaceId !== roomWorkspace.workspaceId)
+  const selectedWorkspace = selectedWorkspaceId === undefined
+    ? undefined
+    : workspaceItems.find(item => item.workspaceId === selectedWorkspaceId)
+  const activeWorkspace = selectedWorkspace ?? roomWorkspace
+  const isCustomWorkspace = selectedWorkspaceId !== undefined
+    && selectedWorkspaceId !== roomWorkspace?.workspaceId
+  const workspaceAnchor = useRef<HTMLButtonElement>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  useEffect(() => { setPickerOpen(false) }, [sessionId])
   const mentions = roomMentionIds(occurrences, [
     ...humans.map(human => human.id).filter(id => id !== selectedHumanId),
     ...mentionModels.map(model => model.id),
@@ -136,27 +147,41 @@ export function RoomPostButton({
         </Tooltip>
       ) : (
         <>
-          {selectWorkspace !== undefined && workspaceItems.length > 1 && otherWorkspaces.length > 0 && (
-            <select
-              className={css.workspace}
-              aria-label={t('workspace.targetAria')}
-              value={selectedWorkspaceId ?? ''}
-              disabled={busy}
-              onChange={(event) => {
-                selectWorkspace(event.target.value === '' ? undefined : event.target.value)
-              }}
-            >
-              <option value="">
-                {roomWorkspace === undefined
-                  ? t('workspace.followRoom')
-                  : `${t('workspace.followRoom')} (${roomWorkspace.title})`}
-              </option>
-              {otherWorkspaces.map(workspace => (
-                <option key={workspace.workspaceId} value={workspace.workspaceId}>
-                  {workspace.title}
-                </option>
-              ))}
-            </select>
+          {selectWorkspace !== undefined && renderFactorySlot !== undefined && (
+            <>
+              <button
+                ref={workspaceAnchor}
+                type="button"
+                className={css.workspace}
+                data-custom={isCustomWorkspace ? 'true' : undefined}
+                aria-label={t('workspace.targetAria')}
+                aria-haspopup="menu"
+                aria-expanded={pickerOpen}
+                title={activeWorkspace?.path}
+                disabled={busy}
+                onClick={() => { setPickerOpen(open => !open) }}
+              >
+                <IconFolderCloseRegular size={14} />
+                <span className={css.workspaceTitle}>
+                  {activeWorkspace?.title ?? t('workspace.followRoom')}
+                </span>
+                <IconChevronDownOutlineRegular size={12} />
+              </button>
+              {renderFactorySlot('workspace.picker', {
+                open: pickerOpen,
+                anchorRef: workspaceAnchor,
+                selectedId: (selectedWorkspaceId ?? roomWorkspace?.workspaceId) as WorkspaceId | undefined,
+                onPick: (pickedId) => {
+                  setPickerOpen(false)
+                  selectWorkspace(
+                    roomWorkspace !== undefined && pickedId === roomWorkspace.workspaceId
+                      ? undefined
+                      : pickedId,
+                  )
+                },
+                onClose: () => { setPickerOpen(false) },
+              })}
+            </>
           )}
           <Tooltip label={t('send.aria')} side="top" delayMs={500} disabled={postDisabled}>
             <button

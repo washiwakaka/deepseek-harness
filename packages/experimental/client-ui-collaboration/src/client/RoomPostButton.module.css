@@ -42,17 +42,31 @@
 }
 
 .workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 28px;
-  max-width: 156px;
+  max-width: 168px;
   padding: 0 8px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-specific-selector);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
   font-weight: 500;
   line-height: 20px;
-  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.workspace[data-custom="true"] {
+  border-color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+@media (hover: hover) {
+  .workspace:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-solid);
+  }
 }
 
 .workspace:focus-visible {
@@ -63,6 +77,12 @@
 .workspace:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.workspaceTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @container (max-width: 560px) {
