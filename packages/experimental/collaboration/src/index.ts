@@ -4,7 +4,8 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-title'
-import type {} from '@deepseek-ai/dsh-workspace'
+import type { Workspace, WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-llm'
@@ -345,6 +346,7 @@ export class CollaborationService extends Service {
   async postMessage(session: Session, request: PostMessageRequest): Promise<PostMessageResult> {
     this.assertPostText(request.text)
     const author = this.postingHuman(request.actorId)
+    const targetWorkspace = this.resolveTargetWorkspace(session, request.workspaceId)
     const resolved = await this.resolveMentions(author, request.mentions ?? [])
     const childSessionIds: SessionId[] = []
     const failedActorIds: ActorId[] = []
@@ -382,7 +384,7 @@ export class CollaborationService extends Service {
       // recipients are reported and can be mentioned again in a new post.
       for (const recipient of resolved.ais) {
         try {
-          childSessionIds.push(await this.startActor(session, author, recipient, throughSeq))
+          childSessionIds.push(await this.startActor(session, author, recipient, throughSeq, targetWorkspace))
         } catch (startError) {
           void startError
           failedActorIds.push(recipient.id)
@@ -427,6 +429,7 @@ export class CollaborationService extends Service {
       )
     }
     this.assertBranchOwner(session, mention.roomId, author)
+    const targetWorkspace = this.resolveTargetWorkspace(session, request.workspaceId)
     const resolved = await this.resolveMentions(author, request.mentions ?? [])
     if (resolved.humans.length > 0) {
       throw new CollaborationError(
@@ -459,7 +462,7 @@ export class CollaborationService extends Service {
       // start is reported like a room mention failure, not a failed post.
       for (const recipient of resolved.ais) {
         try {
-          childSessionIds.push(await this.startActor(session, author, recipient, throughSeq))
+          childSessionIds.push(await this.startActor(session, author, recipient, throughSeq, targetWorkspace))
         } catch (startError) {
           void startError
           failedActorIds.push(recipient.id)
@@ -620,12 +623,17 @@ export class CollaborationService extends Service {
   /**
    * Describe the room branch this Session belongs to, when it is one.
    * @param session - candidate branch Session.
-   * @returns the owning room and AI occupant from the latest mention source, or `undefined`.
+   * @returns the owning room, AI occupant, and recorded human branch owner, or `undefined`.
    */
-  branchOf(session: Session): { roomId: SessionId; actorId: ActorId } | undefined {
+  branchOf(session: Session): { roomId: SessionId; actorId: ActorId; ownerId?: ActorId } | undefined {
     const mention = lastMentionSource(session)
     if (mention === undefined) return undefined
-    return { roomId: mention.roomId, actorId: mention.actorId }
+    const owner = this.occupancyOf(mention.roomId)?.childOwners[session.id]
+    return {
+      roomId: mention.roomId,
+      actorId: mention.actorId,
+      ...owner === undefined ? {} : { ownerId: ActorId(owner) },
+    }
   }
 
   /**
@@ -635,6 +643,76 @@ export class CollaborationService extends Service {
    */
   branchReplyIds(session: Session): string[] {
     return ownAssistantReplies(session).map(reply => reply.id)
+  }
+
+  /**
+   * Report the current working directory and matching registered Workspace of a branch Session.
+   * @param session - live branch Session.
+   * @returns active cwd and matched Workspace id when registered.
+   */
+  branchWorkingDirectory(session: Session): { readonly cwd?: string; readonly workspaceId?: WorkspaceId } {
+    const cwd = this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
+    const workspace = cwd === undefined
+      ? undefined
+      : this.ctx.get('workspaceRegistry')?.list().find(item => item.path === cwd)
+    return {
+      ...cwd === undefined ? {} : { cwd },
+      ...workspace === undefined ? {} : { workspaceId: workspace.id },
+    }
+  }
+
+  /**
+   * Switch a branch Session's active working directory to a registered Workspace.
+   * Only the branch owner may move the branch directory; the change is persisted
+   * through `ctx.workingDirectory.set` so tools, search, and sandbox boundaries
+   * immediately follow the target Workspace.
+   * @param agent - live branch Agent.
+   * @param actorId - branch owner performing the switch.
+   * @param workspaceId - registered target Workspace id.
+   * @param signal - optional cancellation signal.
+   * @returns the target Workspace id and canonical working directory.
+   */
+  async setBranchWorkspace(
+    agent: Agent,
+    actorId: ActorId,
+    workspaceId: WorkspaceId,
+    signal?: AbortSignal,
+  ): Promise<{ readonly workspaceId: WorkspaceId; readonly cwd: string }> {
+    const author = this.postingHuman(actorId)
+    const mention = lastMentionSource(agent.session)
+    if (mention === undefined || agent.session.header.parentSession === undefined) {
+      throw new CollaborationError(
+        `session "${agent.session.id}" is not a collaboration branch`,
+        'COLLAB_NOT_BRANCH',
+      )
+    }
+    this.assertBranchOwner(agent.session, mention.roomId, author)
+    const workspace = this.ctx.get('workspaceRegistry')?.get(workspaceId)
+    if (workspace === undefined) {
+      throw new CollaborationError(
+        `workspace "${workspaceId}" was not found`,
+        'COLLAB_INVALID_ARGUMENT',
+      )
+    }
+    const workingDirectory = this.ctx.get('workingDirectory')
+    if (workingDirectory === undefined) {
+      throw new CollaborationError(
+        'working directory service is not available',
+        'COLLAB_INVALID_ARGUMENT',
+      )
+    }
+    try {
+      const cwd = await workingDirectory.set(agent, workspace.path, signal)
+      return { workspaceId: workspace.id, cwd }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (error instanceof CollaborationError) throw error
+      throw new CollaborationError(
+        error instanceof Error ? error.message : String(error),
+        'COLLAB_INVALID_ARGUMENT',
+        { cause: error },
+      )
+    }
   }
 
   /**
@@ -1124,12 +1202,41 @@ export class CollaborationService extends Service {
     return { humans, ais }
   }
 
+  private workspaceOf(session: Session): Workspace | undefined {
+    const list = this.ctx.get('workspaceRegistry')?.list()
+    if (list === undefined) return undefined
+    const attached = list.find(item => item.sessionIds.includes(session.id))
+    if (attached !== undefined) return attached
+    const cwd = this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
+    return cwd === undefined ? undefined : list.find(item => item.path === cwd)
+  }
+
+  private resolveTargetWorkspace(
+    session: Session,
+    workspaceId: WorkspaceId | undefined,
+  ): { readonly workspace: Workspace; readonly keyWorkspaceId: WorkspaceId | undefined } | undefined {
+    if (workspaceId === undefined) return undefined
+    const workspace = this.ctx.get('workspaceRegistry')?.get(workspaceId)
+    if (workspace === undefined) {
+      throw new CollaborationError(
+        `workspace "${workspaceId}" was not found`,
+        'COLLAB_INVALID_ARGUMENT',
+      )
+    }
+    const current = this.workspaceOf(session)
+    return {
+      workspace,
+      keyWorkspaceId: current?.id === workspace.id ? undefined : workspace.id,
+    }
+  }
+
   /**
    * Ensure the AI child exists, compile the per-actor delta, followup, and record the watermark.
    * @param session - live room Session.
    * @param author - human who mentioned the model; owns the resulting branch.
    * @param recipient - AI occupant.
    * @param throughSeq - inclusive seq of the triggering mention.
+   * @param targetWorkspace - optional target Workspace overriding the room's cwd and sidebar attachment.
    * @returns the branch Session id.
    */
   private async startActor(
@@ -1137,10 +1244,12 @@ export class CollaborationService extends Service {
     author: ResolvedHumanActor,
     recipient: ResolvedAiActor,
     throughSeq: SessionSeq,
+    targetWorkspace?: { readonly workspace: Workspace; readonly keyWorkspaceId: WorkspaceId | undefined },
   ): Promise<SessionId> {
-    const child = await this.ensureChild(session, author, recipient, throughSeq)
+    const keyWorkspaceId = targetWorkspace?.keyWorkspaceId
+    const child = await this.ensureChild(session, author, recipient, throughSeq, targetWorkspace)
     const state = this.journal.state(session)
-    const lastThroughSeq = watermarkOf(state, author.id, recipient.id)
+    const lastThroughSeq = watermarkOf(state, author.id, recipient.id, keyWorkspaceId)
     const task = compileMentionTask(
       state.messages,
       recipient,
@@ -1173,6 +1282,7 @@ export class CollaborationService extends Service {
         ownerId: author.id,
         childSessionId: child.id,
         throughSeq,
+        ...keyWorkspaceId === undefined ? {} : { workspaceId: keyWorkspaceId },
       },
     })
     return child.id
@@ -1201,12 +1311,13 @@ export class CollaborationService extends Service {
   /**
    * Create the AI child on first invoke, resume it after a process restart, or
    * return the live Agent already bound to it. One room keeps one child per AI
-   * occupant for that human; a different room or a different human always
-   * mints a new child.
+   * occupant and target Workspace for that human; a different room, human, or
+   * target Workspace mints a new child.
    * @param session - live room Session.
    * @param author - human who mentioned the model; owns the resulting branch.
    * @param recipient - AI occupant.
    * @param throughSeq - inclusive seq used as the first child's baseSeq.
+   * @param targetWorkspace - optional target Workspace overriding the room's cwd and sidebar attachment.
    * @returns the live child Agent.
    */
   private async ensureChild(
@@ -1214,11 +1325,13 @@ export class CollaborationService extends Service {
     author: ResolvedHumanActor,
     recipient: ResolvedAiActor,
     throughSeq: SessionSeq,
+    targetWorkspace?: { readonly workspace: Workspace; readonly keyWorkspaceId: WorkspaceId | undefined },
   ): Promise<Agent> {
+    const keyWorkspaceId = targetWorkspace?.keyWorkspaceId
     const state = this.journal.state(session)
-    const existingId = childOf(state, author.id, recipient.id)
+    const existingId = childOf(state, author.id, recipient.id, keyWorkspaceId)
     if (existingId !== undefined) {
-      return await this.liveOrResumeChild(session, existingId, recipient)
+      return await this.liveOrResumeChild(session, existingId, recipient, targetWorkspace?.workspace)
     }
     await this.ctx.sessions.flush(session)
     const events = await this.readRoomEvents(session.id)
@@ -1227,19 +1340,20 @@ export class CollaborationService extends Service {
       throw new CollaborationError('room has no events to copy', 'COLLAB_EMPTY_ROOM')
     }
     const childId = brandString<SessionId>(`collab-${randomUUID()}`)
+    const cwd = targetWorkspace?.workspace.path ?? session.header.cwd
     const handle = await this.ctx.agents.create({
       sessionId: childId,
       seed: buildForkSeed(events, boundary),
       inheritedEventCount: SessionLogOffset(boundary + 1),
       meta: {
-        ...session.header.cwd === undefined ? {} : { cwd: session.header.cwd },
+        ...cwd === undefined ? {} : { cwd },
         isSeeded: true,
         parentSession: session.id,
       },
       agentOptions: { provider: recipient.provider, model: recipient.model },
     })
     this.childHandles.set(childId, handle)
-    await this.presentBranch(session, handle.agent.session, recipient, author.name)
+    await this.presentBranch(session, handle.agent.session, recipient, author.name, targetWorkspace?.workspace)
     await this.journal.appendAndFlush(session, {
       type: 'collaboration/branch-opened',
       data: {
@@ -1248,6 +1362,7 @@ export class CollaborationService extends Service {
         ownerId: author.id,
         childSessionId: childId,
         baseSeq: throughSeq,
+        ...keyWorkspaceId === undefined ? {} : { workspaceId: keyWorkspaceId },
       },
     })
     this.rememberOccupancy(session)
@@ -1260,12 +1375,14 @@ export class CollaborationService extends Service {
    * @param room - live room Session that owns this child id.
    * @param childId - projection child Session id.
    * @param recipient - AI occupant bound to that child.
+   * @param targetWorkspace - optional target Workspace the branch attaches to.
    * @returns the live child Agent.
    */
   private async liveOrResumeChild(
     room: Session,
     childId: SessionId,
     recipient: ResolvedAiActor,
+    targetWorkspace?: Workspace,
   ): Promise<Agent> {
     const ownerName = this.branchOwnerName(room, childId)
     const live = this.ctx.agents.get(childId)
@@ -1288,21 +1405,28 @@ export class CollaborationService extends Service {
       )
     }
     this.childHandles.set(childId, handle)
-    await this.presentBranch(room, handle.agent.session, recipient, ownerName)
+    await this.presentBranch(room, handle.agent.session, recipient, ownerName, targetWorkspace)
     return handle.agent
   }
 
   /**
-   * Name the branch after its model and owner and attach it after the room in the same Workspace.
+   * Name the branch after its model and owner and attach it to its target or room Workspace.
    * @param room - live room Session.
    * @param child - newly created branch Session.
    * @param recipient - AI occupant this branch belongs to.
    * @param ownerName - display name of the human who owns the branch, when known.
+   * @param targetWorkspace - optional target Workspace when distinct from the room's Workspace.
    */
-  private async presentBranch(room: Session, child: Session, recipient: ResolvedAiActor, ownerName?: string): Promise<void> {
+  private async presentBranch(
+    room: Session,
+    child: Session,
+    recipient: ResolvedAiActor,
+    ownerName?: string,
+    targetWorkspace?: Workspace,
+  ): Promise<void> {
     this.nameBranch(room, child, recipient, ownerName)
     await this.ctx.sessions.flush(child)
-    await this.attachBranch(room, child)
+    await this.attachBranch(room, child, targetWorkspace)
   }
 
   /**
@@ -1330,12 +1454,13 @@ export class CollaborationService extends Service {
   }
 
   /**
-   * Put the branch on the room's Workspace, immediately after the room row.
+   * Put the branch on its target Workspace, or on the room's Workspace immediately after the room row.
    * @param room - live room Session.
    * @param child - live branch Session.
+   * @param targetWorkspace - explicit target Workspace when chosen by the poster.
    */
-  private async attachBranch(room: Session, child: Session): Promise<void> {
-    const listed = this.ctx.get('workspaceRegistry')?.list()
+  private async attachBranch(room: Session, child: Session, targetWorkspace?: Workspace): Promise<void> {
+    const listed = targetWorkspace ?? this.ctx.get('workspaceRegistry')?.list()
       .find(item => item.sessionIds.includes(room.id) || item.sessionIds.includes(child.id))
     if (listed === undefined) return
     try {

@@ -35,7 +35,24 @@ export interface CollaborationRemote {
   ): Promise<{ ok: true } | { ok: false; error: Error }>
   branchInfo(
     sessionId: SessionId,
-  ): Promise<{ ok: true; value: { roomId: string; actorId: string; replyIds: readonly string[] } | null } | { ok: false; error: Error }>
+  ): Promise<
+    | {
+      ok: true
+      value: {
+        roomId: string
+        actorId: string
+        replyIds: readonly string[]
+        cwd?: string
+        workspaceId?: string
+      } | null
+    }
+    | { ok: false; error: Error }
+  >
+  setBranchWorkspace?(
+    sessionId: SessionId,
+    actorId: string,
+    workspaceId: string,
+  ): Promise<{ ok: true; value: { workspaceId: string; cwd: string } } | { ok: false; error: Error }>
   leaveRoom(
     sessionId: SessionId,
     actorId: string,
@@ -85,8 +102,9 @@ export async function postRoomDraft(
   text: string,
   actorId?: string,
   mentions?: readonly string[],
+  workspaceId?: string,
 ): Promise<{ childSessionIds: readonly string[]; failedActorIds: readonly string[] }> {
-  return await dispatchPost(remote, (id, request) => remote.postMessage(id, request), sessionId, text, actorId, mentions)
+  return await dispatchPost(remote, (id, request) => remote.postMessage(id, request), sessionId, text, actorId, mentions, workspaceId)
 }
 
 /**
@@ -96,6 +114,7 @@ export async function postRoomDraft(
  * @param text - non-empty branch body.
  * @param actorId - branch owner; omitted uses the first human from `listActors`.
  * @param mentions - optional AI occupant ids to wake in sub-branches.
+ * @param workspaceId - optional target Workspace id for newly opened sub-branches.
  * @returns started sub-branch Session ids and mentioned AI ids whose sub-branch failed to start.
  * @throws the Remote failure, or `collaboration/invalid-argument` when no human occupant exists.
  */
@@ -105,8 +124,9 @@ export async function postBranchDraft(
   text: string,
   actorId?: string,
   mentions?: readonly string[],
+  workspaceId?: string,
 ): Promise<{ childSessionIds: readonly string[]; failedActorIds: readonly string[] }> {
-  return await dispatchPost(remote, (id, request) => remote.postBranchMessage(id, request), sessionId, text, actorId, mentions)
+  return await dispatchPost(remote, (id, request) => remote.postBranchMessage(id, request), sessionId, text, actorId, mentions, workspaceId)
 }
 
 async function dispatchPost(
@@ -116,6 +136,7 @@ async function dispatchPost(
   text: string,
   actorId?: string,
   mentions?: readonly string[],
+  workspaceId?: string,
 ): Promise<{ childSessionIds: readonly string[]; failedActorIds: readonly string[] }> {
   let authorId = actorId
   if (authorId === undefined) {
@@ -130,6 +151,7 @@ async function dispatchPost(
     actorId: authorId,
     text,
     ...mentions !== undefined && mentions.length > 0 ? { mentions } : {},
+    ...workspaceId !== undefined && workspaceId !== '' ? { workspaceId } : {},
   })
   if (!posted.ok) throw posted.error
   return {
@@ -165,10 +187,42 @@ export async function publishFromChild(
 export async function branchInfoOf(
   remote: CollaborationRemote,
   sessionId: SessionId,
-): Promise<{ roomId: string; actorId: string; replyIds: readonly string[] } | undefined> {
+): Promise<{
+  roomId: string
+  actorId: string
+  ownerId?: string
+  replyIds: readonly string[]
+  cwd?: string
+  workspaceId?: string
+} | undefined> {
   const info = await remote.branchInfo(sessionId)
   if (!info.ok) return undefined
   return info.value ?? undefined
+}
+
+/**
+ * Switch a mention branch's active working directory to a registered Workspace.
+ * @param remote - mounted `collaboration` namespace.
+ * @param sessionId - branch Session.
+ * @param actorId - branch owner performing the switch.
+ * @param workspaceId - registered target Workspace id.
+ * @returns the updated Workspace id and canonical working directory.
+ * @throws the Remote failure.
+ */
+export async function setBranchWorkspace(
+  remote: CollaborationRemote,
+  sessionId: SessionId,
+  actorId: string,
+  workspaceId: string,
+): Promise<{ workspaceId: string; cwd: string }> {
+  if (remote.setBranchWorkspace === undefined) {
+    throw new RemoteError('collaboration/failed', 'branch workspace switching is not available', {
+      reason: 'branch workspace switching is not available',
+    })
+  }
+  const moved = await remote.setBranchWorkspace(sessionId, actorId, workspaceId)
+  if (!moved.ok) throw moved.error
+  return moved.value
 }
 
 /**

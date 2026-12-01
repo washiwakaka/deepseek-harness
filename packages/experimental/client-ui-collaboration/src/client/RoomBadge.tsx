@@ -1,32 +1,57 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ActorRosterSnapshot } from './actor-roster.ts'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { occupantName } from './actor-roster.ts'
+import { isOwnedBranch } from './visibility.ts'
 import { NS } from './locales.ts'
 import css from './RoomBadge.module.css'
+
+const EMPTY_WORKSPACES: CollaborationWorkspaceSnapshot = { items: [] }
+const emptyWorkspacesHook = <T,>(select: (snapshot: CollaborationWorkspaceSnapshot) => T): T => select(EMPTY_WORKSPACES)
+
+/** Branch metadata queried for the active mainView Session. */
+export interface RoomBadgeBranchInfo {
+  readonly roomId: string
+  readonly actorId: string
+  readonly ownerId?: string
+  readonly cwd?: string
+  readonly workspaceId?: string
+}
 
 /** Injected Host occupant roster from `listActors`. */
 export interface RoomBadgeInjected {
   selectHuman: (id: string) => void
   leave: (sessionId: string) => Promise<void>
   removeOccupant: (sessionId: string, targetId: string) => Promise<void>
+  branchInfo?: (sessionId: string) => Promise<RoomBadgeBranchInfo | undefined>
+  setBranchWorkspace?: (sessionId: string, workspaceId: string) => Promise<{ workspaceId: string; cwd: string } | undefined>
   hooks: {
     actors: HostObservable<ActorRosterSnapshot>
     sessions: HostObservable<SessionListState>
+    workspaceList: HostObservable<CollaborationWorkspaceSnapshot>
   }
 }
 
 /** Full props of the collaboration-room header leading control. */
 export type RoomBadgeProps =
   PropsRuntime<'conversation.header.leading'>
-  & InjectFace<RoomBadgeInjected>
+  & Omit<InjectFace<RoomBadgeInjected>, 'useWorkspaceList'>
+  & Partial<Pick<InjectFace<RoomBadgeInjected>, 'useWorkspaceList'>>
   & PropsLocale<typeof NS>
 
 interface RoomOccupants {
   readonly sessionId: string
   readonly occupants: readonly string[]
+}
+
+interface MainSessionSummary {
+  readonly id: string
+  readonly cwd?: string
+  readonly workingDirectory?: string
+  readonly ownedBranch: boolean
 }
 
 function occupantsOf(list: SessionListState): RoomOccupants | undefined {
@@ -40,16 +65,95 @@ function occupantsOf(list: SessionListState): RoomOccupants | undefined {
   return { sessionId: current.id, occupants }
 }
 
-/** Marker that the overlay loaded, plus the Config human switch and room members. */
+function mainSessionOf(
+  list: SessionListState,
+  selectedHumanId: string | undefined,
+): MainSessionSummary | undefined {
+  const current = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
+  if (current === undefined) return undefined
+  const values = list.projectionsBySession[current.id]?.values as
+    | { workingDirectory?: string }
+    | undefined
+  return {
+    id: current.id,
+    ...current.cwd === undefined ? {} : { cwd: current.cwd },
+    ...typeof values?.workingDirectory === 'string' ? { workingDirectory: values.workingDirectory } : {},
+    ownedBranch: isOwnedBranch(selectedHumanId, list, current.id),
+  }
+}
+
+function basenameOf(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/u, '')
+  const parts = trimmed.split(/[\\/]/u)
+  return parts.at(-1) || path
+}
+
+/** Marker that the overlay loaded, plus the Config human switch, room members, and branch workspace switcher. */
 export function RoomBadge({
-  t, selectHuman, leave, removeOccupant, useActors, useSessions,
+  t, selectHuman, leave, removeOccupant, branchInfo, setBranchWorkspace,
+  useActors, useSessions, useWorkspaceList = emptyWorkspacesHook,
 }: RoomBadgeProps) {
   const actors = useActors(snapshot => snapshot.actors)
   const snapshot = useActors(value => value)
   const selectedHumanId = useActors(value => value.selectedHumanId)
   const localAccounts = useActors(value => value.localAccounts)
+  const branchIds = useActors(value => value.branchIds ?? [])
   const room = useSessions(list => occupantsOf(list))
+  const mainSession = useSessions(list => mainSessionOf(list, selectedHumanId))
+  const workspaceItems = useWorkspaceList(value => value.items)
   const [error, setError] = useState<string | null>(null)
+  const [queriedBranch, setQueriedBranch] = useState<{
+    sessionId: string
+    info: RoomBadgeBranchInfo | undefined
+  } | null>(null)
+  const [switchedWorkspace, setSwitchedWorkspace] = useState<{
+    sessionId: string
+    workspaceId: string
+    cwd: string
+  } | null>(null)
+  const [switching, setSwitching] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+  const mainSessionId = mainSession?.id
+  const rememberedBranch = mainSessionId !== undefined && branchIds.includes(mainSessionId)
+  useEffect(() => {
+    setError(null)
+    if (mainSessionId === undefined || selectedHumanId === undefined || branchInfo === undefined) {
+      setQueriedBranch(null)
+      return
+    }
+    let cancelled = false
+    void branchInfo(mainSessionId).then((info) => {
+      if (!cancelled) setQueriedBranch({ sessionId: mainSessionId, info })
+    }, () => {
+      if (!cancelled) setQueriedBranch({ sessionId: mainSessionId, info: undefined })
+    })
+    return () => { cancelled = true }
+  }, [branchInfo, mainSessionId, selectedHumanId])
+  const liveBranchInfo = queriedBranch !== null && queriedBranch.sessionId === mainSessionId
+    ? queriedBranch.info
+    : undefined
+  const liveBranchOwned = liveBranchInfo !== undefined
+    && (liveBranchInfo.ownerId === undefined
+      ? mainSession?.ownedBranch === true || rememberedBranch
+      : liveBranchInfo.ownerId === selectedHumanId)
+  const onOwnedBranch = mainSessionId !== undefined
+    && selectedHumanId !== undefined
+    && (mainSession?.ownedBranch === true || rememberedBranch || liveBranchOwned)
+  const activeOverride = switchedWorkspace !== null && switchedWorkspace.sessionId === mainSessionId
+    ? switchedWorkspace
+    : undefined
+  const activeCwd = activeOverride?.cwd
+    ?? liveBranchInfo?.cwd
+    ?? mainSession?.workingDirectory
+    ?? mainSession?.cwd
+  const activeWorkspaceId = activeOverride?.workspaceId
+    ?? liveBranchInfo?.workspaceId
+    ?? (activeCwd === undefined ? undefined : workspaceItems.find(item => item.path === activeCwd)?.workspaceId)
+    ?? (mainSessionId === undefined ? undefined : workspaceItems.find(item => item.sessionIds.includes(mainSessionId))?.workspaceId)
   const humans = actors.filter(actor => actor.kind === 'human')
   const fallbackHumanId = humans[0]?.id
   const signed = humans.find(human => human.id === selectedHumanId)
@@ -62,6 +166,25 @@ export function RoomBadge({
     setError(null)
     void action().then(() => {}, (reason: unknown) => {
       setError(reason instanceof Error ? reason.message : t('send.failed'))
+    })
+  }
+  const switchWorkspace = (nextWorkspaceId: string): void => {
+    if (mainSessionId === undefined || setBranchWorkspace === undefined || nextWorkspaceId === '' || nextWorkspaceId === activeWorkspaceId) {
+      return
+    }
+    setSwitching(true)
+    setError(null)
+    void setBranchWorkspace(mainSessionId, nextWorkspaceId).then((moved) => {
+      if (!alive.current) return
+      setSwitching(false)
+      if (moved !== undefined) {
+        setSwitchedWorkspace({ sessionId: mainSessionId, workspaceId: moved.workspaceId, cwd: moved.cwd })
+      }
+    }, (reason: unknown) => {
+      if (!alive.current) return
+      setSwitching(false)
+      const remote = remoteErrorOf(reason)
+      setError(remote?.message ?? (reason instanceof Error ? reason.message : t('workspace.switchFailed')))
     })
   }
   return (
@@ -82,6 +205,29 @@ export function RoomBadge({
             ))}
           </select>
         )}
+      {onOwnedBranch && setBranchWorkspace !== undefined && workspaceItems.length > 0 && (
+        <span className={css.workspaceSwitch}>
+          <span className={css.workspaceLabel}>{t('workspace.branchLabel')}</span>
+          <select
+            className={css.workspace}
+            aria-label={t('workspace.branchAria')}
+            value={activeWorkspaceId ?? ''}
+            disabled={switching}
+            onChange={(event) => { switchWorkspace(event.target.value) }}
+          >
+            {activeWorkspaceId === undefined && (
+              <option value="" disabled>
+                {activeCwd === undefined ? t('workspace.branchLabel') : basenameOf(activeCwd)}
+              </option>
+            )}
+            {workspaceItems.map(workspace => (
+              <option key={workspace.workspaceId} value={workspace.workspaceId}>
+                {workspace.title}
+              </option>
+            ))}
+          </select>
+        </span>
+      )}
       {room !== undefined && (
         <span className={css.members} aria-label={t('occupants.aria', { names: memberNames.join(' · ') })}>
           {room.occupants.map(id => (

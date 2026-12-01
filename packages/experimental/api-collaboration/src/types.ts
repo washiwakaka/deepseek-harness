@@ -37,6 +37,8 @@ export interface CollaborationPostRequest {
   readonly actorId: string
   readonly text: string
   readonly mentions?: readonly string[]
+  /** Optional target Workspace id for branches opened by this post. */
+  readonly workspaceId?: string
 }
 
 /** Started branch Session ids after a room post. */
@@ -50,6 +52,18 @@ export interface CollaborationPostResult {
 export interface CollaborationBranchInfo {
   readonly roomId: string
   readonly actorId: string
+  /** Recorded human owner of this branch, when known. */
+  readonly ownerId?: string
   /** Assistant reply message ids this branch produced itself; inherited replies are excluded. */
   readonly replyIds: readonly string[]
+  /** Active working directory of this branch Session, when known. */
+  readonly cwd?: string
+  /** Registered Workspace id matching the branch's active working directory, when any. */
+  readonly workspaceId?: string
+}
+
+/** Updated active Workspace of one mention branch. */
+export interface CollaborationBranchWorkspaceResult {
+  readonly workspaceId: string
+  readonly cwd: string
 }

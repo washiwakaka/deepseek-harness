@@ -5,6 +5,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionEvent, SessionEventMap, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { SessionSeq as toSessionSeq } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import {
   ActorId as toActorId,
   CollaborationMessageId as toMessageId,
@@ -21,6 +22,7 @@ const nonNegativeSafeInteger = z.number().int().nonnegative().max(Number.MAX_SAF
 const sessionIdSchema = z.string().min(1).transform(value => brandString<SessionId>(value))
 const sessionSeqSchema = nonNegativeSafeInteger.transform(value => toSessionSeq(value))
 const actorIdSchema = z.string().min(1).transform(value => toActorId(value))
+const workspaceIdSchema = z.string().min(1).transform(value => brandString<WorkspaceId>(value))
 const messageIdSchema = z.string().min(1).transform(value => toMessageId(value))
 const actorKindSchema = z.enum(['human', 'ai']) satisfies z.ZodType<ActorKind>
 
@@ -54,6 +56,7 @@ const branchOpenedEventSchema = z.object({
   childSessionId: sessionIdSchema,
   baseSeq: sessionSeqSchema,
   ownerId: actorIdSchema.optional(),
+  workspaceId: workspaceIdSchema.optional(),
 }).strict() as z.ZodType<SessionEventMap['collaboration/branch-opened']>
 
 const actorInvokedEventSchema = z.object({
@@ -62,23 +65,31 @@ const actorInvokedEventSchema = z.object({
   childSessionId: sessionIdSchema,
   throughSeq: sessionSeqSchema,
   ownerId: actorIdSchema.optional(),
+  workspaceId: workspaceIdSchema.optional(),
 }).strict() as z.ZodType<SessionEventMap['collaboration/actor-invoked']>
 
-/** Children and watermark map key: one human's invoke of one AI. */
+/** Children and watermark map key: one human's invoke of one AI, optionally scoped to a Workspace. */
 const BRANCH_KEY_SEP = '\x1f'
 
 /**
- * Stable map key for one human's child of one AI occupant.
+ * Stable map key for one human's child of one AI occupant, optionally scoped to a target Workspace.
  * @param ownerId - human who mentioned the model.
  * @param actorId - AI occupant.
+ * @param workspaceId - target Workspace when distinct from the room's own Workspace.
  * @returns the projection `children` / `watermarks` key.
  */
-export function branchKey(ownerId: ActorId, actorId: ActorId): string {
-  return `${ownerId}${BRANCH_KEY_SEP}${actorId}`
+export function branchKey(ownerId: ActorId, actorId: ActorId, workspaceId?: WorkspaceId): string {
+  return workspaceId === undefined
+    ? `${ownerId}${BRANCH_KEY_SEP}${actorId}`
+    : `${ownerId}${BRANCH_KEY_SEP}${actorId}${BRANCH_KEY_SEP}${workspaceId}`
 }
 
-function childKey(actorId: ActorId, ownerId: ActorId | undefined): string {
-  return ownerId === undefined ? actorId : branchKey(ownerId, actorId)
+function childKey(
+  actorId: ActorId,
+  ownerId: ActorId | undefined,
+  workspaceId?: WorkspaceId,
+): string {
+  return ownerId === undefined ? actorId : branchKey(ownerId, actorId, workspaceId)
 }
 
 /** Checkpoint-safe room state owned by the projected Session. */
@@ -88,6 +99,8 @@ export interface CollaborationProjectionState {
   readonly watermarks: Readonly<Record<string, SessionSeq>>
   readonly occupants: readonly ActorId[]
   readonly childOwners: Readonly<Record<string, ActorId>>
+  readonly childWorkspaces: Readonly<Record<string, WorkspaceId>>
+  readonly messageBranches: Readonly<Record<string, readonly SessionId[]>>
   readonly failure?: string
 }
 
@@ -96,7 +109,15 @@ export interface CollaborationProjectionState {
  * @returns empty collaboration state.
  */
 export function emptyCollaborationState(): CollaborationProjectionState {
-  return { messages: [], children: {}, watermarks: {}, occupants: [], childOwners: {} }
+  return {
+    messages: [],
+    children: {},
+    watermarks: {},
+    occupants: [],
+    childOwners: {},
+    childWorkspaces: {},
+    messageBranches: {},
+  }
 }
 
 const occupantEventSchema = z.object({
@@ -110,6 +131,8 @@ const collaborationStateSchema = z.object({
   watermarks: z.record(z.string(), sessionSeqSchema),
   occupants: z.array(actorIdSchema),
   childOwners: z.record(z.string(), actorIdSchema).default({}),
+  childWorkspaces: z.record(z.string(), workspaceIdSchema).default({}),
+  messageBranches: z.record(z.string(), z.array(sessionIdSchema)).default({}),
   failure: z.string().optional(),
 }).strict() as z.ZodType<CollaborationProjectionState>
 
@@ -119,6 +142,8 @@ const collaborationViewSchema = z.object({
   watermarks: z.record(z.string(), sessionSeqSchema),
   occupants: z.array(actorIdSchema),
   childOwners: z.record(z.string(), actorIdSchema).default({}),
+  childWorkspaces: z.record(z.string(), workspaceIdSchema).default({}),
+  messageBranches: z.record(z.string(), z.array(sessionIdSchema)).default({}),
   failure: z.string().optional(),
 }).strict() as z.ZodType<CollaborationProjection>
 
@@ -212,7 +237,7 @@ function applyCurrentEvent(
     }
     case 'collaboration/branch-opened': {
       const data = parsePersisted(event.type, branchOpenedEventSchema, event.data)
-      const key = childKey(data.actorId, data.ownerId)
+      const key = childKey(data.actorId, data.ownerId, data.workspaceId)
       if (state.children[key] !== undefined) {
         throw new Error(`collaboration child for "${key}" was opened twice`)
       }
@@ -222,11 +247,14 @@ function applyCurrentEvent(
         ...data.ownerId === undefined
           ? {}
           : { childOwners: { ...state.childOwners, [data.childSessionId]: data.ownerId } },
+        ...data.workspaceId === undefined
+          ? {}
+          : { childWorkspaces: { ...state.childWorkspaces, [data.childSessionId]: data.workspaceId } },
       }
     }
     case 'collaboration/actor-invoked': {
       const data = parsePersisted(event.type, actorInvokedEventSchema, event.data)
-      const key = childKey(data.actorId, data.ownerId)
+      const key = childKey(data.actorId, data.ownerId, data.workspaceId)
       const child = state.children[key]
       if (child === undefined) {
         throw new Error(`collaboration actor "${key}" was invoked before a child opened`)
@@ -234,7 +262,16 @@ function applyCurrentEvent(
       if (child !== data.childSessionId) {
         throw new Error(`collaboration actor "${key}" invoked a different child`)
       }
-      return { ...state, watermarks: { ...state.watermarks, [key]: data.throughSeq } }
+      const seqKey = String(data.throughSeq)
+      const existing = state.messageBranches[seqKey] ?? []
+      const branches = existing.includes(data.childSessionId)
+        ? existing
+        : [...existing, data.childSessionId]
+      return {
+        ...state,
+        watermarks: { ...state.watermarks, [key]: data.throughSeq },
+        messageBranches: { ...state.messageBranches, [seqKey]: branches },
+      }
     }
     /* v8 ignore next 2 -- CollaborationEventType is closed and every member is handled above. */
     default:
@@ -254,6 +291,8 @@ export function collaborationProjectionView(state: CollaborationProjectionState)
     watermarks: state.watermarks,
     occupants: state.occupants,
     childOwners: state.childOwners,
+    childWorkspaces: state.childWorkspaces,
+    messageBranches: state.messageBranches,
     ...state.failure === undefined ? {} : { failure: state.failure },
   }
 }
@@ -261,7 +300,7 @@ export function collaborationProjectionView(state: CollaborationProjectionState)
 /** Room projection selected by the projected Session identity. */
 export const collaborationProjectionDefinition = {
   key: 'collaboration',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema: collaborationStateSchema,
   init: (_header, _inheritedEventCount) => emptyCollaborationState(),
   apply: applyProjectionEvent,
@@ -273,13 +312,18 @@ export const collaborationProjectionDefinition = {
  * @param state - current room state.
  * @param ownerId - human who mentioned the model.
  * @param actorId - AI occupant.
+ * @param workspaceId - target Workspace when distinct from the room's own Workspace.
  * @returns the watermark seq, or `undefined` when that occupant has never been invoked by this human.
  */
 export function watermarkOf(
   state: CollaborationProjectionState,
   ownerId: ActorId,
   actorId: ActorId,
+  workspaceId?: WorkspaceId,
 ): SessionSeq | undefined {
+  if (workspaceId !== undefined) {
+    return state.watermarks[branchKey(ownerId, actorId, workspaceId)]
+  }
   return state.watermarks[branchKey(ownerId, actorId)] ?? state.watermarks[actorId]
 }
 
@@ -288,13 +332,18 @@ export function watermarkOf(
  * @param state - current room state.
  * @param ownerId - human who mentioned the model.
  * @param actorId - AI occupant.
+ * @param workspaceId - target Workspace when distinct from the room's own Workspace.
  * @returns the child Session identity, or `undefined` before this human's first invoke.
  */
 export function childOf(
   state: CollaborationProjectionState,
   ownerId: ActorId,
   actorId: ActorId,
+  workspaceId?: WorkspaceId,
 ): SessionId | undefined {
+  if (workspaceId !== undefined) {
+    return state.children[branchKey(ownerId, actorId, workspaceId)]
+  }
   const owned = state.children[branchKey(ownerId, actorId)]
   if (owned !== undefined) return owned
   const shared = state.children[actorId]

@@ -155,6 +155,7 @@ describe('collaboration Remote', () => {
     expect(api.branchInfo(sub!, new AbortController().signal)).toEqual({
       roomId: posted.childSessionIds[0],
       actorId: 'model-a',
+      ownerId: 'alice',
       replyIds: subReplyIds,
     })
     await api.publish(sub!, 'alice', undefined, undefined, new AbortController().signal)
@@ -209,6 +210,7 @@ describe('collaboration Remote', () => {
     expect(api.branchInfo(child!, new AbortController().signal)).toEqual({
       roomId: 'room',
       actorId: 'model-a',
+      ownerId: 'alice',
       replyIds: [expect.any(String)],
     })
     expect(api.branchInfo(room, new AbortController().signal)).toBeNull()
@@ -566,6 +568,59 @@ describe('collaboration Remote', () => {
       expect.unreachable()
     } catch (error: unknown) {
       expect(remoteErrorOf(error)).toMatchObject({ code: 'collaboration/unauthorized' })
+    }
+  })
+
+  it('forwards target workspaceId on postMessage, reports branch cwd/workspaceId, and switches branch workspace', async () => {
+    const { api, ctx, room } = await setup()
+    const feId = 'ws-fe'
+    const beId = 'ws-be'
+    const feDir = mkdtempSync(join(tmpdir(), 'dsh-api-collab-fe-'))
+    const beDir = mkdtempSync(join(tmpdir(), 'dsh-api-collab-be-'))
+    roots.push(feDir, beDir)
+    const workspaces = new Map([
+      [feId, { id: feId, path: feDir, title: 'FE', sessionIds: [], attachSession: vi.fn(async () => {}), insertSessionBefore: vi.fn(async () => {}) }],
+      [beId, { id: beId, path: beDir, title: 'BE', sessionIds: [], attachSession: vi.fn(async () => {}), insertSessionBefore: vi.fn(async () => {}) }],
+    ])
+    ctx.provide('workspaceRegistry' as never, {
+      list: () => [...workspaces.values()],
+      get: (id: string) => workspaces.get(id),
+    } as never)
+    const activeDirs = new Map<string, string>()
+    ctx.provide('workingDirectory' as never, {
+      get: (session: { id: string }) => activeDirs.get(session.id),
+      set: vi.fn(async (agent: { session: { id: string } }, path: string) => {
+        activeDirs.set(agent.session.id, path)
+        return path
+      }),
+    } as never)
+
+    const posted = await api.postMessage(
+      room,
+      { actorId: 'alice', text: '@A build', mentions: ['model-a'], workspaceId: feId },
+      new AbortController().signal,
+    )
+    expect(posted.childSessionIds).toHaveLength(1)
+    const child = ctx.agents.get(SessionId(posted.childSessionIds[0]!))!
+    expect(api.branchInfo(child, new AbortController().signal)).toMatchObject({
+      roomId: room.id,
+      actorId: 'model-a',
+      cwd: feDir,
+      workspaceId: feId,
+    })
+
+    const moved = await api.setBranchWorkspace(child, 'alice', beId, new AbortController().signal)
+    expect(moved).toEqual({ workspaceId: beId, cwd: beDir })
+    expect(api.branchInfo(child, new AbortController().signal)).toMatchObject({
+      cwd: beDir,
+      workspaceId: beId,
+    })
+
+    try {
+      await api.setBranchWorkspace(room, 'alice', beId, new AbortController().signal)
+      expect.unreachable()
+    } catch (error: unknown) {
+      expect(remoteErrorOf(error)).toMatchObject({ code: 'collaboration/invalid-argument' })
     }
   })
 })

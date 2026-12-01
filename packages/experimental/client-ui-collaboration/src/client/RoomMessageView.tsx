@@ -1,19 +1,32 @@
 import { memo } from 'react'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { ActorRosterSnapshot } from './actor-roster.ts'
+import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { NS } from './locales.ts'
 import { roomMessageSide } from './message-side.ts'
 import css from './RoomMessageView.module.css'
 
-/** Injected test-human selection used to place room lines. */
+const EMPTY_SESSIONS: SessionListState = { ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }
+const emptySessionsHook = <T,>(select: (state: SessionListState) => T): T => select(EMPTY_SESSIONS)
+const EMPTY_WORKSPACES: CollaborationWorkspaceSnapshot = { items: [] }
+const emptyWorkspacesHook = <T,>(select: (snapshot: CollaborationWorkspaceSnapshot) => T): T => select(EMPTY_WORKSPACES)
+
+/** Injected test-human selection and branch navigation hooks used to place room lines. */
 export interface RoomMessageInjected {
-  hooks: { actors: HostObservable<ActorRosterSnapshot> }
+  openSession?: (sessionId: SessionId) => void
+  hooks: {
+    actors: HostObservable<ActorRosterSnapshot>
+    roomSessions: HostObservable<SessionListState>
+    workspaceList: HostObservable<CollaborationWorkspaceSnapshot>
+  }
 }
 
 /** Full props of one collaboration-room Chat row. */
 export type RoomMessageViewProps =
   PropsRuntime<'conversation.chat.node', 'collaboration-message'>
-  & InjectFace<RoomMessageInjected>
+  & Omit<InjectFace<RoomMessageInjected>, 'useRoomSessions' | 'useWorkspaceList'>
+  & Partial<Pick<InjectFace<RoomMessageInjected>, 'useRoomSessions' | 'useWorkspaceList'>>
   & PropsLocale<typeof NS>
 
 /** Avatar palette slot for one actor: stable across renders and sessions. */
@@ -23,11 +36,65 @@ function avatarTone(actorId: string): number {
   return hash % 4
 }
 
+interface MessageBranchChip {
+  readonly sessionId: SessionId
+  readonly label: string
+}
+
+interface MessageCollaborationProjection {
+  readonly childOwners?: Readonly<Record<string, string>>
+  readonly childWorkspaces?: Readonly<Record<string, string>>
+  readonly messageBranches?: Readonly<Record<string, readonly string[]>>
+}
+
+function branchesForMessage(
+  list: SessionListState,
+  workspaces: CollaborationWorkspaceSnapshot,
+  anchorSeq: number,
+  selectedHumanId: string | undefined,
+): readonly MessageBranchChip[] {
+  const current = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
+  if (current === undefined) return []
+  const values = list.projectionsBySession[current.id]?.values as
+    | { readonly collaboration?: MessageCollaborationProjection }
+    | undefined
+  const ids = values?.collaboration?.messageBranches?.[String(anchorSeq)]
+  if (ids === undefined || ids.length === 0) return []
+  const roomWsId = workspaces.items.find(item => item.sessionIds.includes(current.id))?.workspaceId
+  const chips: MessageBranchChip[] = []
+  for (const rawId of ids) {
+    const id = rawId as SessionId
+    const row = list.byId[id]
+    const owner = values?.collaboration?.childOwners?.[id]
+    const visible = row !== undefined || (selectedHumanId !== undefined && owner === selectedHumanId)
+    if (!visible) continue
+    const baseTitle = row?.displayTitle || row?.title || rawId
+    const targetWsId = values?.collaboration?.childWorkspaces?.[id]
+      ?? workspaces.items.find(item => item.sessionIds.includes(id))?.workspaceId
+    const targetWs = targetWsId !== undefined && targetWsId !== roomWsId
+      ? workspaces.items.find(item => item.workspaceId === targetWsId)
+      : undefined
+    chips.push({
+      sessionId: id,
+      label: targetWs === undefined ? baseTitle : `${baseTitle} · ${targetWs.title}`,
+    })
+  }
+  return chips
+}
+
 /** Name and text of one durable room line, placed against the selected test human. */
-export const RoomMessageView = memo(function RoomMessageView({ node, t, useActors }: RoomMessageViewProps) {
+export const RoomMessageView = memo(function RoomMessageView({
+  node, t, openSession,
+  useActors, useRoomSessions = emptySessionsHook, useWorkspaceList = emptyWorkspacesHook,
+}: RoomMessageViewProps) {
   const selectedHumanId = useActors(snapshot => snapshot.selectedHumanId)
+  const sessions = useRoomSessions(state => state)
+  const workspaces = useWorkspaceList(snapshot => snapshot)
   const side = roomMessageSide(node.data.kind, node.data.actorId, selectedHumanId)
   const initial = [...node.data.name.trim()][0] ?? ''
+  const branches = openSession === undefined
+    ? []
+    : branchesForMessage(sessions, workspaces, node.anchorSeq, selectedHumanId)
   return (
     <div className={css.wrap} data-side={side}>
       <div className={css.avatar} data-tone={avatarTone(node.data.actorId)} aria-hidden="true">
@@ -49,6 +116,21 @@ export const RoomMessageView = memo(function RoomMessageView({ node, t, useActor
             <div className={css.from}>{t('message.from', { name: node.data.name })}</div>
           ) : null}
         </div>
+        {branches.length > 0 && openSession !== undefined ? (
+          <div className={css.branches}>
+            {branches.map(branch => (
+              <button
+                key={branch.sessionId}
+                type="button"
+                className={css.branchChip}
+                aria-label={t('branch.open', { label: branch.label })}
+                onClick={() => { openSession(branch.sessionId) }}
+              >
+                {branch.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   )

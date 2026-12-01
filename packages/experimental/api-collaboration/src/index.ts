@@ -4,10 +4,12 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ActorId, CollaborationError } from '@deepseek-ai/dsh-experimental-collaboration'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   CollaborationActorRow,
   CollaborationBranchInfo,
+  CollaborationBranchWorkspaceResult,
   CollaborationPostRequest,
   CollaborationPostResult,
 } from './types.ts'
@@ -119,6 +121,7 @@ export default class CollaborationController extends TypertRemoteService {
         actorId: ActorId(request.actorId),
         text: request.text,
         ...request.mentions === undefined ? {} : { mentions: request.mentions.map(id => ActorId(id)) },
+        ...request.workspaceId === undefined ? {} : { workspaceId: WorkspaceId(request.workspaceId) },
       })
       return {
         childSessionIds: posted.childSessionIds.map(id => String(id)),
@@ -151,6 +154,7 @@ export default class CollaborationController extends TypertRemoteService {
         actorId: ActorId(request.actorId),
         text: request.text,
         ...request.mentions === undefined ? {} : { mentions: request.mentions.map(id => ActorId(id)) },
+        ...request.workspaceId === undefined ? {} : { workspaceId: WorkspaceId(request.workspaceId) },
       })
       return {
         childSessionIds: posted.childSessionIds.map(id => String(id)),
@@ -205,10 +209,46 @@ export default class CollaborationController extends TypertRemoteService {
     signal.throwIfAborted()
     const branch = this.ctx.collaboration.branchOf(agent.session)
     if (branch === undefined) return null
+    const directory = this.ctx.collaboration.branchWorkingDirectory(agent.session)
     return {
       roomId: String(branch.roomId),
       actorId: String(branch.actorId),
+      ...branch.ownerId === undefined ? {} : { ownerId: String(branch.ownerId) },
       replyIds: this.ctx.collaboration.branchReplyIds(agent.session),
+      ...directory.cwd === undefined ? {} : { cwd: directory.cwd },
+      ...directory.workspaceId === undefined ? {} : { workspaceId: String(directory.workspaceId) },
+    }
+  }
+
+  /**
+   * Switch a mention branch's active working directory to a registered Workspace.
+   * Only the branch owner may perform this switch.
+   * @param agent - live branch Agent.
+   * @param actorId - branch owner performing the switch.
+   * @param workspaceId - registered target Workspace id.
+   * @param signal - Client cancellation.
+   * @returns the target Workspace id and canonical working directory.
+   */
+  @Remote
+  async setBranchWorkspace(
+    agent: Agent,
+    actorId: string,
+    workspaceId: string,
+    signal: AbortSignal,
+  ): Promise<CollaborationBranchWorkspaceResult> {
+    signal.throwIfAborted()
+    try {
+      const moved = await this.ctx.collaboration.setBranchWorkspace(
+        agent,
+        ActorId(actorId),
+        WorkspaceId(workspaceId),
+        signal,
+      )
+      return { workspaceId: String(moved.workspaceId), cwd: moved.cwd }
+    } catch (error: unknown) {
+      signal.throwIfAborted()
+      if (error instanceof CollaborationError) throw toRemoteError(error, actorId)
+      throw error
     }
   }
 

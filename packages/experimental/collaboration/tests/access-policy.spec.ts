@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteAccessCondition } from '@deepseek-ai/dsh-api-remote-access/types'
 import { createLocalIdentityAccessPolicy } from '../src/access-policy.ts'
@@ -42,7 +43,8 @@ function allows(
   policy: ReturnType<typeof createLocalIdentityAccessPolicy>,
   principal: typeof ALICE,
   action: 'session/list' | 'session/follow' | 'session/prompt' | 'session/create'
-    | 'collaboration/claimRoom' | 'collaboration/postMessage' | 'collaboration/postBranchMessage',
+    | 'collaboration/claimRoom' | 'collaboration/postMessage' | 'collaboration/postBranchMessage'
+    | 'collaboration/setBranchWorkspace',
   resource: { readonly kind: 'session'; readonly id: SessionId }
     | { readonly kind: 'global' }
     | { readonly kind: 'workspace'; readonly id: string },
@@ -383,6 +385,9 @@ describe('local-identity session access policy', () => {
   it('lets an occupant write their room and own branch, not Bob\'s', () => {
     expect(allows(policy, ALICE, 'session/prompt', { kind: 'session', id: ROOM })).toBe(true)
     expect(allows(policy, ALICE, 'session/prompt', { kind: 'session', id: ALICE_CHILD })).toBe(true)
+    expect(allows(policy, ALICE, 'collaboration/setBranchWorkspace', { kind: 'session', id: ALICE_CHILD })).toBe(true)
+    expect(allows(policy, ALICE, 'collaboration/setBranchWorkspace', { kind: 'session', id: BOB_CHILD })).toBe(false)
+    expect(allows(policy, ADMIN, 'collaboration/setBranchWorkspace', { kind: 'session', id: BOB_CHILD })).toBe(false)
     expect(actionsOf(policy, ALICE, 'session', ROOM)).toEqual(expect.arrayContaining([
       'session/prompt',
       'agentTeams/setEnabled',
@@ -420,5 +425,31 @@ describe('local-identity session access policy', () => {
     expect(allows(policy, ADMIN, 'session/follow', { kind: 'session', id: BOB_CHILD })).toBe(true)
     expect(allows(policy, ADMIN, 'session/prompt', { kind: 'session', id: BOB_ROOM })).toBe(false)
     expect(allows(policy, ADMIN, 'session/prompt', { kind: 'session', id: BOB_CHILD })).toBe(false)
+  })
+
+  it('allows cross-workspace branch posts and directory switches only on listed Workspaces', () => {
+    const listed = WorkspaceId('ws-frontend')
+    const unlisted = WorkspaceId('ws-secret')
+    const withWorkspaces = createLocalIdentityAccessPolicy({
+      accountForBrowserSession: id => ({
+        [ALICE.browserSessionId]: { id: 'alice', admin: false },
+        [ADMIN.browserSessionId]: { id: 'admin', admin: true },
+      }[id]),
+      listedSessions: () => [ROOM, ALICE_CHILD],
+      occupancy: id => id === ROOM
+        ? { occupants: ['alice', 'bob'], children: { 'alice::m1': ALICE_CHILD }, childOwners: { [ALICE_CHILD]: 'alice' } }
+        : undefined,
+      listedWorkspaces: () => [listed],
+    })
+    for (const action of [
+      'collaboration/postMessage',
+      'collaboration/postBranchMessage',
+      'collaboration/setBranchWorkspace',
+    ] as const) {
+      expect(allows(withWorkspaces, ALICE, action, { kind: 'workspace', id: listed })).toBe(true)
+      expect(allows(withWorkspaces, ALICE, action, { kind: 'workspace', id: unlisted })).toBe(false)
+    }
+    expect(allows(withWorkspaces, ALICE, 'collaboration/setBranchWorkspace', { kind: 'session', id: ALICE_CHILD })).toBe(true)
+    expect(allows(withWorkspaces, ADMIN, 'collaboration/setBranchWorkspace', { kind: 'session', id: ALICE_CHILD })).toBe(false)
   })
 })

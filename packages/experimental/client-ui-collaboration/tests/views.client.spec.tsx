@@ -947,4 +947,184 @@ describe('collaboration-room views', () => {
       expect(screen.getByRole('status').textContent).toContain('Could not post')
     })
   })
+
+  it('lets the user choose a target workspace when posting from a room with multiple workspaces', () => {
+    const selectWorkspace = vi.fn()
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [SessionId('room')] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [] },
+        { workspaceId: 'ws-be', title: 'Backend', path: '/be', sessionIds: [] },
+      ],
+    }
+    render(<PostButton
+      t={t}
+      useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello', phase: 'plain' }))}
+      inputActions={{ setDraft: vi.fn() }}
+      sessionId={SessionId('room')}
+      post={vi.fn(async () => {})}
+      promptWithRoom={vi.fn(async () => {})}
+      publish={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => false)}
+      selectWorkspace={selectWorkspace}
+      thinking={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useSessions={selectList()}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+    /> as never)
+    const combo = screen.getByRole('combobox', { name: 'workspace.targetAria' })
+    fireEvent.change(combo, { target: { value: 'ws-fe' } })
+    expect(selectWorkspace).toHaveBeenCalledWith('ws-fe')
+    fireEvent.change(combo, { target: { value: '' } })
+    expect(selectWorkspace).toHaveBeenCalledWith(undefined)
+  })
+
+  it('switches the active workspace of an owned branch from the header badge and reports errors', async () => {
+    const branchId = SessionId('child-1')
+    const list = {
+      ids: [SessionId('room'), branchId],
+      byId: { [branchId]: { id: branchId, cwd: '/fe', retainedBy: { mainView: 1 } } },
+      phase: 'ready',
+      projectionsBySession: {
+        [SessionId('room')]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: { k: branchId },
+              childOwners: { [branchId]: 'bob' },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [SessionId('room')] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [branchId] },
+        { workspaceId: 'ws-be', title: 'Backend', path: '/be', sessionIds: [] },
+      ],
+    }
+    const setBranchWorkspace = vi.fn()
+      .mockResolvedValueOnce({ workspaceId: 'ws-be', cwd: '/be' })
+      .mockRejectedValueOnce(new Error('missing dir'))
+    render(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'bob', localAccounts: true })}
+      useSessions={selectList(list)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'bob', cwd: '/fe', workspaceId: 'ws-fe' }))}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    const combo = screen.getByRole('combobox', { name: 'workspace.branchAria' })
+    expect(combo).toHaveProperty('value', 'ws-fe')
+    fireEvent.change(combo, { target: { value: 'ws-be' } })
+    await vi.waitFor(() => {
+      expect(setBranchWorkspace).toHaveBeenCalledWith(branchId, 'ws-be')
+      expect(combo).toHaveProperty('value', 'ws-be')
+    })
+    fireEvent.change(combo, { target: { value: 'ws-docs' } })
+    await vi.waitFor(() => {
+      expect(screen.getByText('missing dir')).toBeTruthy()
+    })
+  })
+
+  it('hides the branch workspace switcher for non-owners viewing another member branch', async () => {
+    const branchId = SessionId('child-1')
+    const list = {
+      ids: [SessionId('room'), branchId],
+      byId: { [branchId]: { id: branchId, cwd: '/fe', retainedBy: { mainView: 1 } } },
+      phase: 'ready',
+      projectionsBySession: {
+        [SessionId('room')]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: { k: branchId },
+              childOwners: { [branchId]: 'bob' },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [SessionId('room')] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [branchId] },
+      ],
+    }
+    render(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true })}
+      useSessions={selectList(list)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'bob', cwd: '/fe', workspaceId: 'ws-fe' }))}
+      setBranchWorkspace={vi.fn()}
+    /> as never)
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('combobox', { name: 'workspace.branchAria' })).toBeNull()
+    })
+  })
+
+  it('renders branch navigation chips under room messages that opened cross-workspace branches', () => {
+    const roomId = SessionId('room')
+    const feBranch = SessionId('child-fe')
+    const openSession = vi.fn()
+    const list = {
+      ids: [roomId, feBranch],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: { mainView: 1 } },
+        [feBranch]: { id: feBranch, title: 'Qwen 分叉 · Bob', displayTitle: 'Qwen 分叉 · Bob', retainedBy: {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [roomId]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: { k: feBranch },
+              childOwners: { [feBranch]: 'bob' },
+              childWorkspaces: { [feBranch]: 'ws-fe' },
+              messageBranches: { '0': [feBranch] },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [feBranch] },
+      ],
+    }
+    render(<MessageView
+      t={t}
+      node={messageNode({ actorId: 'bob', name: 'Bob', kind: 'human', text: '@Qwen build UI' })}
+      openSession={openSession}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
+      useRoomSessions={selectList(list)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+    /> as never)
+    const chip = screen.getByRole('button', { name: 'branch.open' })
+    expect(chip.textContent).toBe('Qwen 分叉 · Bob · Frontend')
+    fireEvent.click(chip)
+    expect(openSession).toHaveBeenCalledWith(feBranch)
+  })
 })

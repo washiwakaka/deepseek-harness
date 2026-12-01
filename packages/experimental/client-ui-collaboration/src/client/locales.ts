@@ -35,6 +35,12 @@ export const zh = {
   'publish.replyBranch': '发布这条回答到父分支',
   'publish.replyBranchDone': '这条回答已发到父分支',
   'publish.failed': '发布失败',
+  'workspace.followRoom': '跟随房间工作区',
+  'workspace.targetAria': '选择分支目标工作区',
+  'workspace.branchAria': '切换当前分支的工作区',
+  'workspace.branchLabel': '工作区',
+  'workspace.switchFailed': '切换工作区失败',
+  'branch.open': '打开分支：{label}',
 } satisfies Record<string, string>
 
 /** Collaboration-room locale key union. */
@@ -72,6 +78,12 @@ export const en = {
   'publish.replyBranch': 'Publish this answer to the parent branch',
   'publish.replyBranchDone': 'This answer is on the parent branch',
   'publish.failed': 'Could not publish',
+  'workspace.followRoom': 'Follow room workspace',
+  'workspace.targetAria': 'Choose target workspace for branches',
+  'workspace.branchAria': 'Switch this branch workspace',
+  'workspace.branchLabel': 'Workspace',
+  'workspace.switchFailed': 'Could not switch workspace',
+  'branch.open': 'Open branch: {label}',
 } satisfies Record<CollaborationRoomKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -106,6 +118,12 @@ export const ja = {
   'publish.replyBranch': 'この回答を親ブランチに公開',
   'publish.replyBranchDone': 'この回答は親ブランチに公開済みです',
   'publish.failed': '公開できませんでした',
+  'workspace.followRoom': 'ルームのワークスペースに従う',
+  'workspace.targetAria': 'ブランチの対象ワークスペースを選択',
+  'workspace.branchAria': 'このブランチのワークスペースを切り替え',
+  'workspace.branchLabel': 'ワークスペース',
+  'workspace.switchFailed': 'ワークスペースを切り替えられませんでした',
+  'branch.open': 'ブランチを開く：{label}',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish copy, checked against the English keys. */
@@ -140,6 +158,12 @@ export const es = {
   'publish.replyBranch': 'Publicar esta respuesta en la rama padre',
   'publish.replyBranchDone': 'Esta respuesta ya está en la rama padre',
   'publish.failed': 'No se pudo publicar',
+  'workspace.followRoom': 'Seguir el espacio de la sala',
+  'workspace.targetAria': 'Elegir el espacio de trabajo de destino para ramas',
+  'workspace.branchAria': 'Cambiar el espacio de trabajo de esta rama',
+  'workspace.branchLabel': 'Espacio',
+  'workspace.switchFailed': 'No se pudo cambiar el espacio de trabajo',
+  'branch.open': 'Abrir rama: {label}',
 } satisfies Record<keyof typeof en, string>
 
 /** French copy, checked against the English keys. */
@@ -174,6 +198,12 @@ export const fr = {
   'publish.replyBranch': 'Publier cette réponse dans la branche parente',
   'publish.replyBranchDone': 'Cette réponse est dans la branche parente',
   'publish.failed': 'Publication impossible',
+  'workspace.followRoom': "Suivre l'espace du salon",
+  'workspace.targetAria': "Choisir l'espace de travail cible pour les branches",
+  'workspace.branchAria': "Changer l'espace de travail de cette branche",
+  'workspace.branchLabel': 'Espace',
+  'workspace.switchFailed': "Impossible de changer d'espace de travail",
+  'branch.open': 'Ouvrir la branche : {label}',
 } satisfies Record<keyof typeof en, string>
 
 /** German copy, checked against the English keys. */
@@ -208,6 +238,12 @@ export const de = {
   'publish.replyBranch': 'Diese Antwort im Elternzweig veröffentlichen',
   'publish.replyBranchDone': 'Diese Antwort ist im Elternzweig',
   'publish.failed': 'Veröffentlichen fehlgeschlagen',
+  'workspace.followRoom': 'Raum-Arbeitsbereich folgen',
+  'workspace.targetAria': 'Ziel-Arbeitsbereich für Zweige wählen',
+  'workspace.branchAria': 'Arbeitsbereich dieses Zweigs wechseln',
+  'workspace.branchLabel': 'Arbeitsbereich',
+  'workspace.switchFailed': 'Arbeitsbereich konnte nicht gewechselt werden',
+  'branch.open': 'Zweig öffnen: {label}',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian copy, checked against the English keys. */
@@ -242,6 +278,12 @@ export const ru = {
   'publish.replyBranch': 'Опубликовать этот ответ в родительской ветке',
   'publish.replyBranchDone': 'Этот ответ уже в родительской ветке',
   'publish.failed': 'Не удалось опубликовать',
+  'workspace.followRoom': 'Рабочая область комнаты',
+  'workspace.targetAria': 'Выбрать рабочую область для веток',
+  'workspace.branchAria': 'Переключить рабочую область этой ветки',
+  'workspace.branchLabel': 'Область',
+  'workspace.switchFailed': 'Не удалось переключить рабочую область',
+  'branch.open': 'Открыть ветку: {label}',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese copy, checked against the English keys. */
@@ -276,6 +318,12 @@ export const pt = {
   'publish.replyBranch': 'Publicar esta resposta no ramo pai',
   'publish.replyBranchDone': 'Esta resposta está no ramo pai',
   'publish.failed': 'Não foi possível publicar',
+  'workspace.followRoom': 'Seguir o espaço da sala',
+  'workspace.targetAria': 'Escolher o espaço de trabalho de destino para ramos',
+  'workspace.branchAria': 'Alternar o espaço de trabalho deste ramo',
+  'workspace.branchLabel': 'Espaço',
+  'workspace.switchFailed': 'Não foi possível alternar o espaço de trabalho',
+  'branch.open': 'Abrir ramo: {label}',
 } satisfies Record<keyof typeof en, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

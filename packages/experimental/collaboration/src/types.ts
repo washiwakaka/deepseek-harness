@@ -2,6 +2,7 @@
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 
 /** Stable identifier for one Config occupant. */
 export type ActorId = Branded<'ActorId'>
@@ -102,6 +103,8 @@ export interface PostMessageRequest {
   readonly text: string
   /** Human ids to invite and AI ids to wake. */
   readonly mentions?: readonly ActorId[]
+  /** Target Workspace for AI branches opened by this post; omitted inherits the room's Workspace. */
+  readonly workspaceId?: WorkspaceId
 }
 
 /** Result of one room post after mentioned branches have started. */
@@ -141,6 +144,16 @@ export interface CollaborationProjection {
    * per-invoker branches; those children stay visible to every occupant.
    */
   readonly childOwners?: Readonly<Record<string, ActorId>>
+  /**
+   * Target Workspace selected when each AI child Session opened, when distinct
+   * from the room's own Workspace.
+   */
+  readonly childWorkspaces?: Readonly<Record<string, WorkspaceId>>
+  /**
+   * AI child Session ids woken by each room message seq (keyed by string seq),
+   * in invocation order, for direct branch navigation from the message card.
+   */
+  readonly messageBranches?: Readonly<Record<string, readonly SessionId[]>>
   readonly failure?: string
 }
 
@@ -192,6 +205,8 @@ declare module '@deepseek-ai/dsh-session/types' {
       baseSeq: SessionSeq
       /** Human who @-mentioned this model; omitted on older room logs. */
       ownerId?: ActorId
+      /** Target Workspace selected for this branch when distinct from the room's Workspace. */
+      workspaceId?: WorkspaceId
     }
     /** One @ invoke of an AI occupant, recording the compiled-through seq. */
     'collaboration/actor-invoked': {
@@ -201,6 +216,8 @@ declare module '@deepseek-ai/dsh-session/types' {
       throughSeq: SessionSeq
       /** Human who @-mentioned this model; omitted on older room logs. */
       ownerId?: ActorId
+      /** Target Workspace selected for this invoke when distinct from the room's Workspace. */
+      workspaceId?: WorkspaceId
     }
     /** One human admitted to this room: the creator, or a later @-invite. */
     'collaboration/occupant': {
