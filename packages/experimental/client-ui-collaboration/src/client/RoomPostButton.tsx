@@ -4,12 +4,15 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@dee
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ActorRosterSnapshot } from './actor-roster.ts'
+import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { roomMentionIds } from './mention-source.ts'
 import { isNoHumanPostError } from './post-draft.ts'
 import { isNestedBranch, isOwnedBranch } from './visibility.ts'
 import { NS } from './locales.ts'
 import css from './RoomPostButton.module.css'
+
+const EMPTY_WORKSPACES: CollaborationWorkspaceSnapshot = { items: [] }
+const emptyWorkspacesHook = <T,>(select: (snapshot: CollaborationWorkspaceSnapshot) => T): T => select(EMPTY_WORKSPACES)
 
 /** Injected post of the current Session's trimmed composer draft as the selected test human. */
 export interface RoomPostInjected {
@@ -18,17 +21,20 @@ export interface RoomPostInjected {
   promptWithRoom: (text: string, mentions: readonly string[]) => Promise<string | undefined>
   publish: () => Promise<void>
   branchInfo: (sessionId: string) => Promise<boolean>
+  selectWorkspace?: (workspaceId: string | undefined) => void
   thinking: (value: boolean) => void
   hooks: {
     actors: HostObservable<ActorRosterSnapshot>
     sessions: HostObservable<SessionListState>
+    workspaceList: HostObservable<CollaborationWorkspaceSnapshot>
   }
 }
 
 /** Full props of the compact room-post control before the composer Send button. */
 export type RoomPostButtonProps =
   PropsRuntime<'conversation.input.right'>
-  & InjectFace<RoomPostInjected>
+  & Omit<InjectFace<RoomPostInjected>, 'useWorkspaceList'>
+  & Partial<Pick<InjectFace<RoomPostInjected>, 'useWorkspaceList'>>
   & PropsLocale<typeof NS>
 
 /**
@@ -47,8 +53,8 @@ function sendErrorCopy(reason: unknown, t: RoomPostButtonProps['t']): string {
  * Posts the composer draft through the collaboration Remote, or admits room context then followups.
  */
 export function RoomPostButton({
-  useInput, inputActions, sessionId, post, promptWithRoom, publish, branchInfo, thinking,
-  useActors, useSessions, t,
+  useInput, inputActions, sessionId, post, promptWithRoom, publish, branchInfo, selectWorkspace, thinking,
+  useActors, useSessions, useWorkspaceList = emptyWorkspacesHook, t,
 }: RoomPostButtonProps) {
   const draft = useInput(s => s.draft)
   const phase = useInput(s => s.phase)
@@ -56,6 +62,12 @@ export function RoomPostButton({
   const mentionModels = useActors(snapshot => snapshot.mentionModels ?? [])
   const humans = useActors(snapshot => snapshot.actors.filter(actor => actor.kind === 'human'))
   const selectedHumanId = useActors(snapshot => snapshot.selectedHumanId)
+  const selectedWorkspaceId = useActors(snapshot => snapshot.selectedWorkspaceId)
+  const workspaceItems = useWorkspaceList(snapshot => snapshot.items)
+  const roomWorkspace = workspaceItems.find(item => item.sessionIds.includes(sessionId))
+  const otherWorkspaces = roomWorkspace === undefined
+    ? workspaceItems
+    : workspaceItems.filter(item => item.workspaceId !== roomWorkspace.workspaceId)
   const mentions = roomMentionIds(occurrences, [
     ...humans.map(human => human.id).filter(id => id !== selectedHumanId),
     ...mentionModels.map(model => model.id),
@@ -124,6 +136,28 @@ export function RoomPostButton({
         </Tooltip>
       ) : (
         <>
+          {selectWorkspace !== undefined && workspaceItems.length > 1 && otherWorkspaces.length > 0 && (
+            <select
+              className={css.workspace}
+              aria-label={t('workspace.targetAria')}
+              value={selectedWorkspaceId ?? ''}
+              disabled={busy}
+              onChange={(event) => {
+                selectWorkspace(event.target.value === '' ? undefined : event.target.value)
+              }}
+            >
+              <option value="">
+                {roomWorkspace === undefined
+                  ? t('workspace.followRoom')
+                  : `${t('workspace.followRoom')} (${roomWorkspace.title})`}
+              </option>
+              {otherWorkspaces.map(workspace => (
+                <option key={workspace.workspaceId} value={workspace.workspaceId}>
+                  {workspace.title}
+                </option>
+              ))}
+            </select>
+          )}
           <Tooltip label={t('send.aria')} side="top" delayMs={500} disabled={postDisabled}>
             <button
               type="button"

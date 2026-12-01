@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -595,6 +596,7 @@ describe('collaboration branch invokes', () => {
     expect(ctx.collaboration.branchOf(sub!.session)).toEqual({
       roomId: branch.session.id,
       actorId: ActorId('model-b'),
+      ownerId: ActorId('alice'),
     })
     // Only the sub-branch's own reply is publishable from it; the parent
     // branch's reply is inherited and stays off the list.
@@ -763,6 +765,7 @@ describe('collaboration branch invokes', () => {
     expect(ctx.collaboration.branchOf(grandchild!.session)).toEqual({
       roomId: sub!.session.id,
       actorId: ActorId('model-a'),
+      ownerId: ActorId('alice'),
     })
   })
 })
@@ -828,5 +831,169 @@ describe('collaboration default titles', () => {
       text: 'status',
     })
     expect(ctx.sessionTitle.get(room.session)?.title).toBe('Release war room')
+  })
+})
+
+describe('cross-workspace collaboration branches', () => {
+  it('opens branches in chosen target Workspaces, reuses per (owner, model, workspace), and publishes back', async () => {
+    const { ctx, room } = await setup([
+      textResponse('Frontend plan ready'),
+      textResponse('Backend plan ready'),
+      textResponse('Frontend updated'),
+    ])
+    const docsId = brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-docs')
+    const feId = brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-fe')
+    const beId = brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-be')
+    const docsDir = mkdtempSync(join(tmpdir(), 'dsh-collab-docs-'))
+    const feDir = mkdtempSync(join(tmpdir(), 'dsh-collab-fe-'))
+    const beDir = mkdtempSync(join(tmpdir(), 'dsh-collab-be-'))
+    roots.push(docsDir, feDir, beDir)
+    const attached = new Map<string, string[]>([
+      [docsId, [room.session.id]],
+      [feId, []],
+      [beId, []],
+    ])
+    const makeWorkspace = (id: import('@deepseek-ai/dsh-workspace').WorkspaceId, path: string) => ({
+      id,
+      path,
+      title: id,
+      get sessionIds() { return attached.get(id) ?? [] },
+      attachSession: vi.fn(async (sid: SessionId) => {
+        const list = attached.get(id)!
+        if (!list.includes(sid)) list.push(sid)
+      }),
+      insertSessionBefore: vi.fn(async () => {}),
+    })
+    const workspaces = new Map([
+      [docsId, makeWorkspace(docsId, docsDir)],
+      [feId, makeWorkspace(feId, feDir)],
+      [beId, makeWorkspace(beId, beDir)],
+    ])
+    stubService(ctx, 'workspaceRegistry', {
+      list: () => [...workspaces.values()],
+      get: (id: import('@deepseek-ai/dsh-workspace').WorkspaceId) => workspaces.get(id),
+    })
+
+    // Alice invites Bob and posts PRD in docs workspace.
+    await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: 'PRD v1 @Bob',
+      mentions: [ActorId('bob')],
+    })
+
+    // Bob opens a branch targeting the frontend workspace.
+    const fePosted = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('bob'),
+      text: '@A implement login UI',
+      mentions: [ActorId('model-a')],
+      workspaceId: feId,
+    })
+    expect(fePosted.childSessionIds).toHaveLength(1)
+    const feChildId = fePosted.childSessionIds[0]!
+    const feChild = ctx.agents.get(feChildId)!
+    expect(feChild.session.header.cwd).toBe(feDir)
+    expect(attached.get(feId)).toContain(feChildId)
+    expect(attached.get(docsId)).not.toContain(feChildId)
+
+    // Bob opens a second branch from the same room targeting the backend workspace.
+    const bePosted = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('bob'),
+      text: '@A implement login API',
+      mentions: [ActorId('model-a')],
+      workspaceId: beId,
+    })
+    const beChildId = bePosted.childSessionIds[0]!
+    expect(beChildId).not.toBe(feChildId)
+    expect(ctx.agents.get(beChildId)!.session.header.cwd).toBe(beDir)
+    expect(attached.get(beId)).toContain(beChildId)
+
+    // Re-mentioning with feId reuses Bob's frontend branch rather than minting a third branch.
+    const feAgain = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('bob'),
+      text: '@A add validation',
+      mentions: [ActorId('model-a')],
+      workspaceId: feId,
+    })
+    expect(feAgain.childSessionIds).toEqual([feChildId])
+
+    // Publishing from the cross-workspace branch still posts back to Alice's docs room.
+    await vi.waitFor(() => {
+      expect(ctx.collaboration.branchReplyIds(feChild.session).length).toBeGreaterThan(0)
+    })
+    await ctx.collaboration.publishFromChild(feChild.session, ActorId('bob'))
+    const roomState = project(room.session)
+    expect(roomState.childWorkspaces[feChildId]).toBe(feId)
+    expect(roomState.childWorkspaces[beChildId]).toBe(beId)
+    expect(Object.values(roomState.messageBranches).flat()).toContain(feChildId)
+    expect(roomState.messages.some(m => m.kind === 'ai' && m.branchSessionId === feChildId)).toBe(true)
+
+    // Unknown workspace rejects before writing a room line.
+    const beforeCount = roomState.messages.length
+    await expect(ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('bob'),
+      text: 'bad ws',
+      workspaceId: brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-missing'),
+    })).rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT' })
+    expect(project(room.session).messages.length).toBe(beforeCount)
+  })
+
+  it('lets the branch owner switch an existing branch working directory and blocks others', async () => {
+    const { ctx, room } = await setup([textResponse('ok')])
+    const feId = brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-fe')
+    const beId = brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-be')
+    const feDir = mkdtempSync(join(tmpdir(), 'dsh-collab-switch-fe-'))
+    const beDir = mkdtempSync(join(tmpdir(), 'dsh-collab-switch-be-'))
+    roots.push(feDir, beDir)
+    const workspaces = new Map([
+      [feId, { id: feId, path: feDir, title: 'FE', sessionIds: [], attachSession: vi.fn(async () => {}), insertSessionBefore: vi.fn(async () => {}) }],
+      [beId, { id: beId, path: beDir, title: 'BE', sessionIds: [], attachSession: vi.fn(async () => {}), insertSessionBefore: vi.fn(async () => {}) }],
+    ])
+    stubService(ctx, 'workspaceRegistry', {
+      list: () => [...workspaces.values()],
+      get: (id: import('@deepseek-ai/dsh-workspace').WorkspaceId) => workspaces.get(id),
+    })
+    const activeDirs = new Map<string, string>()
+    const setDir = vi.fn(async (agent: { session: { id: string } }, path: string) => {
+      activeDirs.set(agent.session.id, path)
+      return path
+    })
+    ctx.provide('workingDirectory' as never, {
+      get: (session: { id: string }) => activeDirs.get(session.id),
+      set: setDir,
+    } as never)
+
+    await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: 'hi @Bob',
+      mentions: [ActorId('bob')],
+    })
+    const posted = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('bob'),
+      text: '@A work in fe',
+      mentions: [ActorId('model-a')],
+      workspaceId: feId,
+    })
+    const branch = ctx.agents.get(posted.childSessionIds[0]!)!
+    expect(ctx.collaboration.branchWorkingDirectory(branch.session)).toEqual({
+      cwd: feDir,
+      workspaceId: feId,
+    })
+
+    // Alice (room creator, not branch owner) cannot move Bob's branch.
+    await expect(ctx.collaboration.setBranchWorkspace(branch, ActorId('alice'), beId))
+      .rejects.toMatchObject({ code: 'COLLAB_ACCESS_DENIED' })
+
+    // Room itself is not a branch.
+    await expect(ctx.collaboration.setBranchWorkspace(room, ActorId('alice'), beId))
+      .rejects.toMatchObject({ code: 'COLLAB_NOT_BRANCH' })
+
+    // Bob switches his branch to the backend workspace.
+    const moved = await ctx.collaboration.setBranchWorkspace(branch, ActorId('bob'), beId)
+    expect(moved).toEqual({ workspaceId: beId, cwd: beDir })
+    expect(setDir).toHaveBeenCalledWith(branch, beDir, undefined)
+    expect(ctx.collaboration.branchWorkingDirectory(branch.session)).toEqual({
+      cwd: beDir,
+      workspaceId: beId,
+    })
   })
 })

@@ -9,10 +9,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-experimental-api-collaboration/remote'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { ActorRosterStore } from './actor-roster.ts'
+import { ActorRosterStore, type CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { RoomBadge, type RoomBadgeInjected } from './RoomBadge.tsx'
 import { RoomMessageView, type RoomMessageInjected } from './RoomMessageView.tsx'
 import { RoomPostButton, type RoomPostInjected } from './RoomPostButton.tsx'
@@ -23,8 +25,23 @@ import { RoomThinkingView, type RoomThinkingInjected } from './RoomThinkingView.
 import { collaborationMessageDefinition } from './message-definition.ts'
 import { collaborationThinkingDefinition } from './thinking-definition.ts'
 import { collaborationMentionSource, roomMentionIds } from './mention-source.ts'
-import { branchInfoOf, leaveRoom, postBranchDraft, postRoomDraft, publishFromChild, removeOccupant, sendWithRoom } from './post-draft.ts'
+import {
+  branchInfoOf,
+  leaveRoom,
+  postBranchDraft,
+  postRoomDraft,
+  publishFromChild,
+  removeOccupant,
+  sendWithRoom,
+  setBranchWorkspace,
+} from './post-draft.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type CollaborationRoomKey } from './locales.ts'
+
+const EMPTY_WORKSPACES_SNAPSHOT: CollaborationWorkspaceSnapshot = { items: [] }
+const EMPTY_WORKSPACES_OBSERVABLE: HostObservable<CollaborationWorkspaceSnapshot> = {
+  getSnapshot: () => EMPTY_WORKSPACES_SNAPSHOT,
+  subscribe: () => () => {},
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -98,6 +115,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
           text,
           humanId,
           modelMentions,
+          snapshot.selectedWorkspaceId,
         )
         rememberMentionedBranches(actors, posted.childSessionIds)
         return { kind: 'success' as const }
@@ -113,6 +131,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
         text,
         humanId,
         mentions,
+        snapshot.selectedWorkspaceId,
       )
       rememberMentionedBranches(actors, posted.childSessionIds)
       return { kind: 'success' as const }
@@ -181,13 +200,18 @@ function registerCollaborationUi(ctx: ClientContext): void {
     })
     const lastByHuman = new Map<string, SessionId>()
     let selectedHuman: string | undefined
+    let activeMainSession: SessionId | undefined
     const syncAccess = () => {
       const humanId = actors.getSnapshot().selectedHumanId
       const catalog = ctx.sessions.list.getSnapshot()
       const switched = selectedHuman !== undefined && humanId !== selectedHuman
       selectedHuman = humanId
-      if (humanId === undefined) return
       const current = Object.values(catalog.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
+      if (current?.id !== activeMainSession) {
+        activeMainSession = current?.id
+        actors.selectWorkspace(undefined)
+      }
+      if (humanId === undefined) return
       if (switched) {
         const remembered = lastByHuman.get(humanId)
         if (remembered !== undefined) {
@@ -210,6 +234,8 @@ function registerCollaborationUi(ctx: ClientContext): void {
       unsubList()
     }
   }, 'client-ui-collaboration: listActors')
+  const workspacesObservable = (): HostObservable<CollaborationWorkspaceSnapshot> =>
+    ctx.get('workspaces')?.list ?? EMPTY_WORKSPACES_OBSERVABLE
   const auth = (): RoomBadgeInjected => ({
     selectHuman: (id) => { actors.selectHuman(id) },
     leave: async (targetSessionId) => {
@@ -222,7 +248,27 @@ function registerCollaborationUi(ctx: ClientContext): void {
       if (humanId === undefined) return
       await removeOccupant(ctx.remote.collaboration, targetSessionId as SessionId, humanId, targetId)
     },
-    hooks: { actors, sessions: ctx.sessions.list },
+    branchInfo: async (targetSessionId) => {
+      const info = await branchInfoOf(ctx.remote.collaboration, targetSessionId as SessionId)
+      if (info === undefined) return undefined
+      return {
+        roomId: info.roomId,
+        actorId: info.actorId,
+        ...info.cwd === undefined ? {} : { cwd: info.cwd },
+        ...info.workspaceId === undefined ? {} : { workspaceId: info.workspaceId },
+      }
+    },
+    setBranchWorkspace: async (targetSessionId, targetWorkspaceId) => {
+      const humanId = actors.getSnapshot().selectedHumanId
+      if (humanId === undefined) return undefined
+      return await setBranchWorkspace(
+        ctx.remote.collaboration,
+        targetSessionId as SessionId,
+        humanId,
+        targetWorkspaceId,
+      )
+    },
+    hooks: { actors, sessions: ctx.sessions.list, workspaceList: workspacesObservable() },
   })
   ctx.slots.inject(
     'conversation.header.leading',
@@ -238,7 +284,10 @@ function registerCollaborationUi(ctx: ClientContext): void {
       name: 'conversation.chat.node',
       key: 'collaboration-message',
       locale: NS,
-      inject: (): RoomMessageInjected => ({ hooks: { actors } }),
+      inject: (): RoomMessageInjected => ({
+        openSession: (targetSessionId) => { ctx.uiWorkspace.openSession(targetSessionId) },
+        hooks: { actors, roomSessions: ctx.sessions.list, workspaceList: workspacesObservable() },
+      }),
     }, RoomMessageView),
   )
   ctx.slots.inject(
@@ -270,6 +319,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
       inject: (sessionId: SessionId): RoomPostInjected => ({
         sessionId,
         thinking: (value) => { actors.setThinking(value) },
+        selectWorkspace: (workspaceId) => { actors.selectWorkspace(workspaceId) },
         publish: async () => {
           const humanId = actors.getSnapshot().selectedHumanId
           if (humanId === undefined) return
@@ -287,6 +337,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
             text,
             snapshot.selectedHumanId,
             mentions.length > 0 ? mentions : undefined,
+            snapshot.selectedWorkspaceId,
           )
           rememberMentionedBranches(actors, posted.childSessionIds)
           if (posted.failedActorIds.length > 0) {
@@ -303,6 +354,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
               text,
               snapshot.selectedHumanId,
               mentions,
+              snapshot.selectedWorkspaceId,
             )
             rememberMentionedBranches(actors, posted.childSessionIds)
             if (posted.failedActorIds.length > 0) {
@@ -315,7 +367,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
           await sendWithRoom(ctx.remote.collaboration, sessionId, text, humanId)
           return undefined
         },
-        hooks: { actors, sessions: ctx.sessions.list },
+        hooks: { actors, sessions: ctx.sessions.list, workspaceList: workspacesObservable() },
       }),
     }, RoomPostButton),
   )

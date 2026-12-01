@@ -41,9 +41,37 @@
   color: inherit;
 }
 
+.workspace {
+  height: 28px;
+  max-width: 156px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-specific-selector);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+}
+
+.workspace:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.workspace:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 @container (max-width: 560px) {
   .label {
     display: none;
+  }
+
+  .workspace {
+    max-width: 104px;
   }
 
   .button {

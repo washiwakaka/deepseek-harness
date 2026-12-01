@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEventMap, SessionEventType } from '@deepseek-ai/dsh-session'
-import { childOf, collaborationProjectionDefinition, collaborationProjectionView } from '../src/projection.ts'
+import { childOf, collaborationProjectionDefinition, collaborationProjectionView, watermarkOf } from '../src/projection.ts'
 import { ActorId, CollaborationMessageId } from '../src/types.ts'
 
 function event<T extends Extract<SessionEventType, `collaboration/${string}`>>(
@@ -235,7 +236,36 @@ describe('collaboration projection events', () => {
       watermarks: {},
       occupants: [],
       childOwners: {},
+      childWorkspaces: {},
+      messageBranches: {},
     })
     expect(collaborationProjectionView({ ...ok, failure: 'bad' }).failure).toBe('bad')
+  })
+
+  it('tracks workspace-scoped branches and message-to-branch links', () => {
+    const fe = brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-fe')
+    const state = project([
+      event('collaboration/branch-opened', {
+        version: 1,
+        actorId: ActorId('model-a'),
+        ownerId: ActorId('bob'),
+        workspaceId: fe,
+        childSessionId: SessionId('child-fe'),
+        baseSeq: SessionSeq(1),
+      }, SessionSeq(2)),
+      event('collaboration/actor-invoked', {
+        version: 1,
+        actorId: ActorId('model-a'),
+        ownerId: ActorId('bob'),
+        workspaceId: fe,
+        childSessionId: SessionId('child-fe'),
+        throughSeq: SessionSeq(1),
+      }, SessionSeq(3)),
+    ])
+    expect(state.childWorkspaces[SessionId('child-fe')]).toBe(fe)
+    expect(state.messageBranches['1']).toEqual([SessionId('child-fe')])
+    expect(childOf(state, ActorId('bob'), ActorId('model-a'), fe)).toBe(SessionId('child-fe'))
+    expect(childOf(state, ActorId('bob'), ActorId('model-a'))).toBeUndefined()
+    expect(watermarkOf(state, ActorId('bob'), ActorId('model-a'), fe)).toBe(SessionSeq(1))
   })
 })

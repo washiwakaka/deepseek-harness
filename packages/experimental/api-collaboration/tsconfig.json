@@ -10,6 +10,7 @@
     { "path": "../../core/agent" },
     { "path": "../collaboration" },
     { "path": "../identity" },
-    { "path": "../../typert/protocol" }
+    { "path": "../../typert/protocol" },
+    { "path": "../../workspace/workspace" }
   ]
 }

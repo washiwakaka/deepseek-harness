@@ -3,6 +3,19 @@
 import type { CollaborationActorRow } from '@deepseek-ai/dsh-experimental-api-collaboration/types'
 import { firstHumanId } from './post-draft.ts'
 
+/** Minimal Workspace row the collaboration UI reads for branch targeting and switching. */
+export interface CollaborationWorkspaceItem {
+  readonly workspaceId: string
+  readonly title: string
+  readonly path: string
+  readonly sessionIds: readonly string[]
+}
+
+/** Minimal Workspace list snapshot matching `ctx.workspaces.list`. */
+export interface CollaborationWorkspaceSnapshot {
+  readonly items: readonly CollaborationWorkspaceItem[]
+}
+
 /** Roster plus the human selected as the test author and the optional Settings model to mention. */
 export interface ActorRosterSnapshot {
   readonly actors: readonly CollaborationActorRow[]
@@ -15,6 +28,8 @@ export interface ActorRosterSnapshot {
   readonly thinking: boolean
   /** Branch Session ids opened from a mention on this Client. */
   readonly branchIds: readonly string[]
+  /** Target Workspace selected for branches opened from the current room; undefined follows the room. */
+  readonly selectedWorkspaceId?: string | undefined
 }
 
 /**
@@ -76,6 +91,7 @@ export class ActorRosterStore {
     localAccounts: false,
     thinking: false,
     branchIds: [],
+    selectedWorkspaceId: undefined,
   }
   private readonly listeners = new Set<() => void>()
 
@@ -159,6 +175,7 @@ export class ActorRosterStore {
       selectedAiId: undefined,
       mentionModels: [],
       branchIds: [],
+      selectedWorkspaceId: undefined,
     }
     this.notify()
   }
@@ -174,7 +191,19 @@ export class ActorRosterStore {
       selectedAiId: undefined,
       mentionModels: [],
       branchIds: [],
+      selectedWorkspaceId: undefined,
     }
+    this.notify()
+  }
+
+  /**
+   * Select the target Workspace for branches opened from the composer, or clear to follow the room.
+   * @param workspaceId - registered Workspace id, or `undefined` to inherit the room's Workspace.
+   */
+  selectWorkspace(workspaceId: string | undefined): void {
+    const next = workspaceId === undefined || workspaceId === '' ? undefined : workspaceId
+    if (this.snapshot.selectedWorkspaceId === next) return
+    this.snapshot = { ...this.snapshot, selectedWorkspaceId: next }
     this.notify()
   }
 

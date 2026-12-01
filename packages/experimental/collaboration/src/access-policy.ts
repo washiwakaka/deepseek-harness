@@ -137,6 +137,7 @@ const SESSION_WRITE_ACTIONS: readonly RemoteAccessAction[] = [
   'collaboration/postMessage',
   'collaboration/postBranchMessage',
   'collaboration/publish',
+  'collaboration/setBranchWorkspace',
   'collaboration/claimRoom',
   'collaboration/sendWithRoom',
   'collaboration/admitRoomContext',
@@ -341,6 +342,9 @@ const CAPABILITY_SESSION_ACTIONS: Readonly<Record<IdentityCapability, readonly R
 const SIGNED_WORKSPACE_ACTIONS: readonly RemoteAccessAction[] = [
   'session/create',
   'workspace/follow',
+  'collaboration/postMessage',
+  'collaboration/postBranchMessage',
+  'collaboration/setBranchWorkspace',
 ]
 
 const WORKSPACE_ACTIONS: readonly RemoteAccessAction[] = [

@@ -86,6 +86,10 @@ async function bench() {
   }))
   const leaveRoom = vi.fn(async () => ({ ok: true as const }))
   const removeOccupantRemote = vi.fn(async () => ({ ok: true as const }))
+  const setBranchWorkspaceRemote = vi.fn(async (_sessionId: SessionId, _actorId: string, workspaceId: string) => ({
+    ok: true as const,
+    value: { workspaceId, cwd: `/repos/${workspaceId}` },
+  }))
   const openSession = vi.fn()
   const filterSessions = vi.fn((visible: (id: SessionId, list: {
     ids: string[]
@@ -110,6 +114,7 @@ async function bench() {
     branchInfo,
     leaveRoom,
     removeOccupant: removeOccupantRemote,
+    setBranchWorkspace: setBranchWorkspaceRemote,
     claimRoom,
   })
   const registered: unknown[] = []
@@ -154,7 +159,7 @@ async function bench() {
   return {
     ctx, fiber, registered, dispose, unmount, listActors, listMentionModels,
     postMessage, postBranchMessage, sendWithRoom, publish, branchInfo, leaveRoom,
-    removeOccupantRemote, openSession, mentionSource: () => mentionSource,
+    removeOccupantRemote, setBranchWorkspaceRemote, openSession, mentionSource: () => mentionSource,
   }
 }
 
@@ -1198,5 +1203,33 @@ describe('collaboration-room browser plugin', () => {
     expect(ctx.slots.entries('conversation.input.right')
       .find(entry => entry.component === RoomPostButton)).toBeDefined()
     await fiber.dispose()
+  })
+
+  it('forwards selectedWorkspaceId on post and before-send, and switches branch workspace from the header', async () => {
+    const b = await bench()
+    const postEntry = b.ctx.slots.entries('conversation.input.right')
+      .find(entry => entry.component === RoomPostButton)
+    const badgeEntry = b.ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)
+    const postInjected = postEntry?.inject?.('room-1' as SessionId as never) as {
+      selectWorkspace: (id: string | undefined) => void
+      post: (text: string, mentions: readonly string[]) => Promise<void>
+    }
+    const badgeInjected = badgeEntry?.inject?.() as {
+      setBranchWorkspace: (sessionId: string, workspaceId: string) => Promise<{ workspaceId: string; cwd: string } | undefined>
+    }
+    await vi.waitFor(() => { expect(b.listMentionModels).toHaveBeenCalled() })
+    postInjected.selectWorkspace('ws-fe')
+    await postInjected.post('@Qwen build', ['qwen-token-plan/qwen-plus'])
+    expect(b.postMessage).toHaveBeenCalledWith('room-1', {
+      actorId: 'alice',
+      text: '@Qwen build',
+      mentions: ['qwen-token-plan/qwen-plus'],
+      workspaceId: 'ws-fe',
+    })
+    const moved = await badgeInjected.setBranchWorkspace('child-a', 'ws-be')
+    expect(moved).toEqual({ workspaceId: 'ws-be', cwd: '/repos/ws-be' })
+    expect(b.setBranchWorkspaceRemote).toHaveBeenCalledWith('child-a', 'alice', 'ws-be')
+    await b.dispose()
   })
 })
