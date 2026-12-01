@@ -703,6 +703,7 @@ export class CollaborationService extends Service {
     }
     try {
       const cwd = await workingDirectory.set(agent, workspace.path, signal)
+      await this.ctx.sessions.flush(agent.session)
       return { workspaceId: workspace.id, cwd }
     } catch (error) {
       if (signal?.aborted) throw error
@@ -1340,7 +1341,9 @@ export class CollaborationService extends Service {
       throw new CollaborationError('room has no events to copy', 'COLLAB_EMPTY_ROOM')
     }
     const childId = brandString<SessionId>(`collab-${randomUUID()}`)
-    const cwd = targetWorkspace?.workspace.path ?? session.header.cwd
+    const workingDirectory = this.ctx.get('workingDirectory')
+    const activeParentCwd = workingDirectory?.get(session) ?? session.header.cwd
+    const cwd = targetWorkspace?.workspace.path ?? activeParentCwd
     const handle = await this.ctx.agents.create({
       sessionId: childId,
       seed: buildForkSeed(events, boundary),
@@ -1353,7 +1356,21 @@ export class CollaborationService extends Service {
       agentOptions: { provider: recipient.provider, model: recipient.model },
     })
     this.childHandles.set(childId, handle)
-    await this.presentBranch(session, handle.agent.session, recipient, author.name, targetWorkspace?.workspace)
+    if (
+      targetWorkspace !== undefined
+      && workingDirectory !== undefined
+      && workingDirectory.get(handle.agent.session) !== targetWorkspace.workspace.path
+    ) {
+      // A parent branch's inherited `workspace-root/change` event overrides the
+      // child's immutable header cwd; commit the chosen target Workspace so
+      // tools, search, and sandbox boundaries follow the new branch target.
+      await workingDirectory.set(handle.agent, targetWorkspace.workspace.path)
+    }
+    const attachedTarget = targetWorkspace?.workspace
+      ?? (activeParentCwd === undefined
+        ? undefined
+        : this.ctx.get('workspaceRegistry')?.list().find(item => item.path === activeParentCwd))
+    await this.presentBranch(session, handle.agent.session, recipient, author.name, attachedTarget)
     await this.journal.appendAndFlush(session, {
       type: 'collaboration/branch-opened',
       data: {

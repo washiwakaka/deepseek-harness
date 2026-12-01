@@ -5,6 +5,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { NS } from './locales.ts'
 import { roomMessageSide } from './message-side.ts'
+import { isRoomSession } from './visibility.ts'
 import css from './RoomMessageView.module.css'
 
 const EMPTY_SESSIONS: SessionListState = { ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }
@@ -60,18 +61,24 @@ function branchesForMessage(
     | undefined
   const ids = values?.collaboration?.messageBranches?.[String(anchorSeq)]
   if (ids === undefined || ids.length === 0) return []
-  const roomWsId = workspaces.items.find(item => item.sessionIds.includes(current.id))?.workspaceId
+  const isRootRoom = current.parentId === undefined && isRoomSession(list, current.id)
+  const referenceSessionId = isRootRoom ? current.id : current.parentId
+  const baseWsId = referenceSessionId === undefined
+    ? undefined
+    : workspaces.items.find(item => item.sessionIds.includes(referenceSessionId))?.workspaceId
   const chips: MessageBranchChip[] = []
   for (const rawId of ids) {
     const id = rawId as SessionId
+    if (id === current.id) continue
     const row = list.byId[id]
     const owner = values?.collaboration?.childOwners?.[id]
     const visible = row !== undefined || (selectedHumanId !== undefined && owner === selectedHumanId)
     if (!visible) continue
     const baseTitle = row?.displayTitle || row?.title || rawId
-    const targetWsId = values?.collaboration?.childWorkspaces?.[id]
-      ?? workspaces.items.find(item => item.sessionIds.includes(id))?.workspaceId
-    const targetWs = targetWsId !== undefined && targetWsId !== roomWsId
+    const recordedWsId = values?.collaboration?.childWorkspaces?.[id]
+    const targetWsId = recordedWsId
+      ?? (isRootRoom ? workspaces.items.find(item => item.sessionIds.includes(id))?.workspaceId : undefined)
+    const targetWs = targetWsId !== undefined && targetWsId !== baseWsId
       ? workspaces.items.find(item => item.workspaceId === targetWsId)
       : undefined
     chips.push({

@@ -5,7 +5,7 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { ActorRosterSnapshot, CollaborationWorkspaceSnapshot } from './actor-roster.ts'
 import { occupantName } from './actor-roster.ts'
-import { isOwnedBranch } from './visibility.ts'
+import { isOwnedBranch, isRoomSession } from './visibility.ts'
 import { NS } from './locales.ts'
 import css from './RoomBadge.module.css'
 
@@ -57,6 +57,7 @@ interface MainSessionSummary {
 function occupantsOf(list: SessionListState): RoomOccupants | undefined {
   const current = Object.values(list.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
   if (current === undefined) return undefined
+  if (current.parentId !== undefined || !isRoomSession(list, current.id)) return undefined
   const values = list.projectionsBySession[current.id]?.values as
     | { collaboration?: { occupants?: readonly string[] } }
     | undefined
@@ -143,6 +144,7 @@ export function RoomBadge({
   const onOwnedBranch = mainSessionId !== undefined
     && selectedHumanId !== undefined
     && (mainSession?.ownedBranch === true || rememberedBranch || liveBranchOwned)
+  const onAnyBranch = onOwnedBranch || liveBranchInfo !== undefined
   const activeOverride = switchedWorkspace !== null && switchedWorkspace.sessionId === mainSessionId
     ? switchedWorkspace
     : undefined
@@ -228,7 +230,7 @@ export function RoomBadge({
           </select>
         </span>
       )}
-      {room !== undefined && (
+      {room !== undefined && !onAnyBranch && (
         <span className={css.members} aria-label={t('occupants.aria', { names: memberNames.join(' · ') })}>
           {room.occupants.map(id => (
             <span key={id} className={css.member}>

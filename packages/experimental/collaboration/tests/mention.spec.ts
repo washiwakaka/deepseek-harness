@@ -995,5 +995,32 @@ describe('cross-workspace collaboration branches', () => {
       cwd: beDir,
       workspaceId: beId,
     })
+
+    // A sub-branch opened from the switched branch inherits the active backend
+    // directory (not the stale header cwd), and an explicit target workspace
+    // overrides any inherited directory change.
+    const subDefault = await ctx.collaboration.postBranchMessage(branch.session, {
+      actorId: ActorId('bob'),
+      text: '@B follow active dir',
+      mentions: [ActorId('model-b')],
+    })
+    const subDefaultAgent = ctx.agents.get(subDefault.childSessionIds[0]!)!
+    expect(subDefaultAgent.session.header.cwd).toBe(beDir)
+
+    // Simulate inherited workspace-root/change still pointing to beDir on the new child.
+    setDir.mockClear()
+    const subTarget = await ctx.collaboration.postBranchMessage(branch.session, {
+      actorId: ActorId('bob'),
+      text: '@A jump back to fe',
+      mentions: [ActorId('model-a')],
+      workspaceId: feId,
+    })
+    const subTargetAgent = ctx.agents.get(subTarget.childSessionIds[0]!)!
+    expect(subTargetAgent.session.header.cwd).toBe(feDir)
+    expect(setDir).toHaveBeenCalledWith(subTargetAgent, feDir)
+    expect(ctx.collaboration.branchWorkingDirectory(subTargetAgent.session)).toEqual({
+      cwd: feDir,
+      workspaceId: feId,
+    })
   })
 })

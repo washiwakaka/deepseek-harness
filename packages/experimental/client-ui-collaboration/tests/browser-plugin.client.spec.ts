@@ -80,7 +80,17 @@ async function bench() {
   }))
   const sendWithRoom = vi.fn(async () => ({ ok: true as const }))
   const publish = vi.fn(async () => ({ ok: true as const }))
-  const branchInfo = vi.fn(async (sessionId: string) => ({
+  const branchInfo = vi.fn(async (sessionId: string): Promise<{
+    ok: true
+    value: {
+      roomId: string
+      actorId: string
+      ownerId?: string
+      replyIds: string[]
+      cwd?: string
+      workspaceId?: string
+    } | null
+  }> => ({
     ok: true as const,
     value: sessionId === 'child-a' ? { roomId: 'sess-1', actorId: 'model-a', replyIds: ['msg-1'] } : null,
   }))
@@ -1216,9 +1226,27 @@ describe('collaboration-room browser plugin', () => {
       post: (text: string, mentions: readonly string[]) => Promise<void>
     }
     const badgeInjected = badgeEntry?.inject?.() as {
+      branchInfo: (sessionId: string) => Promise<{
+        roomId: string
+        actorId: string
+        ownerId?: string
+        cwd?: string
+        workspaceId?: string
+      } | undefined>
       setBranchWorkspace: (sessionId: string, workspaceId: string) => Promise<{ workspaceId: string; cwd: string } | undefined>
     }
     await vi.waitFor(() => { expect(b.listMentionModels).toHaveBeenCalled() })
+    b.branchInfo.mockResolvedValueOnce({
+      ok: true,
+      value: { roomId: 'room-1', actorId: 'model-a', ownerId: 'alice', replyIds: [], cwd: '/repos/ws-fe', workspaceId: 'ws-fe' },
+    })
+    expect(await badgeInjected.branchInfo('child-a')).toEqual({
+      roomId: 'room-1',
+      actorId: 'model-a',
+      ownerId: 'alice',
+      cwd: '/repos/ws-fe',
+      workspaceId: 'ws-fe',
+    })
     postInjected.selectWorkspace('ws-fe')
     await postInjected.post('@Qwen build', ['qwen-token-plan/qwen-plus'])
     expect(b.postMessage).toHaveBeenCalledWith('room-1', {
