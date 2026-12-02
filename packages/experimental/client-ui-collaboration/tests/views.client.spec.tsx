@@ -1675,4 +1675,146 @@ describe('collaboration-room views', () => {
     expect(screen.getAllByRole('button', { name: 'branch.open' }).map(el => el.textContent))
       .toEqual(['A 分叉 · Alice · Frontend'])
   })
+
+  it('gates RoomThinkingView by owner and live child running state', () => {
+    const childId = SessionId('child-1')
+    const runningList = {
+      ids: [childId],
+      byId: {
+        [childId]: { id: childId, running: true, retainedBy: {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {},
+    } as never
+    const idleList = {
+      ids: [childId],
+      byId: {
+        [childId]: { id: childId, running: false, retainedBy: {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {},
+    } as never
+    const node = thinkingNode({ actorId: 'model-a', running: true, childSessionId: childId, ownerId: 'alice' } as never)
+    const { rerender } = render(<ThinkingView
+      t={t}
+      node={node}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useSessions={selectList(runningList)}
+    /> as never)
+    expect(screen.getByRole('status')).toBeTruthy()
+
+    // Non-owner does not see someone else's private branch thinking indicator.
+    rerender(<ThinkingView
+      t={t}
+      node={node}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
+      useSessions={selectList(runningList)}
+    /> as never)
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // Once the child finishes running, the indicator disappears even if never published.
+    rerender(<ThinkingView
+      t={t}
+      node={node}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useSessions={selectList(idleList)}
+    /> as never)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('hides leave button for solo room creator, disables send-with-room when unsigned, and hides publish on foreign branches', async () => {
+    // Solo creator cannot leave their own room.
+    const soloRoomId = SessionId('solo-room')
+    const soloList = {
+      ids: [soloRoomId],
+      byId: { [soloRoomId]: { id: soloRoomId, retainedBy: { mainView: 1 } } },
+      phase: 'ready',
+      projectionsBySession: {
+        [soloRoomId]: {
+          state: 'ready',
+          error: null,
+          values: { collaboration: { occupants: ['alice'], children: {} } },
+        },
+      },
+    } as never
+    render(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useSessions={selectList(soloList)}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+    /> as never)
+    expect(screen.queryByRole('button', { name: 'Leave room' })).toBeNull()
+    cleanup()
+
+    // Unsigned user cannot click Send with room.
+    renderPost({ selectedHumanId: undefined, draft: 'hello' })
+    expect((screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }) as HTMLButtonElement).disabled).toBe(true)
+    cleanup()
+
+    // Admin viewing another human's branch sees no publish or room-post controls.
+    render(<PostButton
+      t={t}
+      useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello' }))}
+      inputActions={{ setDraft: vi.fn() } as never}
+      sessionId={SessionId('alice-branch')}
+      post={vi.fn(async () => undefined)}
+      promptWithRoom={vi.fn(async () => undefined)}
+      publish={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ branch: true, owned: false }))}
+      thinking={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
+      useSessions={selectList()}
+    /> as never)
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('button')).toBeNull()
+    })
+    cleanup()
+
+    // Admin viewing another human's branch sees no per-reply publish button.
+    render(<PublishAction
+      t={t}
+      messageId="msg-7"
+      sessionId={SessionId('alice-branch')}
+      publishReply={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ branch: true, ownReply: true, owned: false }))}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
+      useSessions={selectList()}
+    /> as never)
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('button')).toBeNull()
+    })
+    cleanup()
+
+    // Admin viewing a room they do not occupy has post and send-with-room disabled.
+    const foreignRoomId = SessionId('foreign-room')
+    const foreignRoomList = {
+      ids: [foreignRoomId],
+      byId: { [foreignRoomId]: { id: foreignRoomId, retainedBy: { mainView: 1 } } },
+      phase: 'ready',
+      projectionsBySession: {
+        [foreignRoomId]: {
+          state: 'ready',
+          error: null,
+          values: { collaboration: { occupants: ['alice'], children: {} } },
+        },
+      },
+    } as never
+    render(<PostButton
+      t={t}
+      useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello' }))}
+      inputActions={{ setDraft: vi.fn() } as never}
+      sessionId={foreignRoomId}
+      post={vi.fn(async () => undefined)}
+      promptWithRoom={vi.fn(async () => undefined)}
+      publish={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ branch: false, owned: false }))}
+      thinking={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
+      useSessions={selectList(foreignRoomList)}
+    /> as never)
+    expect((screen.getByRole('button', { name: 'Post the draft to the collaboration room' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }) as HTMLButtonElement).disabled).toBe(true)
+  })
 })

@@ -13,7 +13,7 @@ import css from './BranchPublishAction.module.css'
 export interface BranchPublishInjected {
   sessionId: string
   publishReply: (messageId: string) => Promise<void>
-  branchInfo: (sessionId: string, messageId: string) => Promise<{ branch: boolean; ownReply: boolean }>
+  branchInfo: (sessionId: string, messageId: string) => Promise<{ branch: boolean; ownReply: boolean; owned?: boolean }>
   hooks: {
     actors: HostObservable<ActorRosterSnapshot>
     sessions: HostObservable<SessionListState>
@@ -40,7 +40,7 @@ export function BranchPublishAction({
   const remembered = useActors(snapshot => snapshot.branchIds?.includes(sessionId) === true)
   const listed = useSessions(list => isOwnedBranch(selectedHumanId, list, sessionId))
   const nested = useSessions(list => isNestedBranch(list, sessionId))
-  const [queried, setQueried] = useState<{ branch: boolean; ownReply: boolean } | null>(null)
+  const [queried, setQueried] = useState<{ branch: boolean; ownReply: boolean; owned?: boolean } | null>(null)
   useEffect(() => {
     setQueried(null)
     let cancelled = false
@@ -57,6 +57,7 @@ export function BranchPublishAction({
     return () => { alive.current = false }
   }, [])
   if (selectedHumanId === undefined || queried?.ownReply !== true) return null
+  if (queried.owned === false) return null
   if (!(remembered || listed || queried.branch)) return null
   const label = state === 'published'
     ? t(nested ? 'publish.replyBranchDone' : 'publish.replyDone')

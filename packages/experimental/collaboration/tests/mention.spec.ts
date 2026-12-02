@@ -1071,4 +1071,57 @@ describe('cross-workspace collaboration branches', () => {
     await expect(ctx.collaboration.setBranchWorkspace(branch, ActorId('bob'), feId))
       .rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT' })
   })
+
+  it('opens a fresh sub-branch when mentioning a model that already has a sibling branch on the parent room', async () => {
+    const { ctx, room } = await setup([
+      textResponse('room A reply'),
+      textResponse('room B reply'),
+      textResponse('sub A cross-check'),
+    ])
+    // Open model-a on the root room first, then model-b on the same room so
+    // model-b inherits the room's branch-opened event for model-a.
+    const firstA = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: '@A initial take',
+      mentions: [ActorId('model-a')],
+    })
+    const roomBranchA = ctx.agents.get(firstA.childSessionIds[0]!)!
+    await roomBranchA.whenIdle()
+
+    const firstB = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: '@B second take',
+      mentions: [ActorId('model-b')],
+    })
+    const roomBranchB = ctx.agents.get(firstB.childSessionIds[0]!)!
+    await roomBranchB.whenIdle()
+
+    // Mentioning @model-a inside roomBranchB must open a new sub-branch under
+    // roomBranchB rather than reusing or hijacking roomBranchA.
+    const nestedA = await ctx.collaboration.postBranchMessage(roomBranchB.session, {
+      actorId: ActorId('alice'),
+      text: '@A cross-check B',
+      mentions: [ActorId('model-a')],
+    })
+    expect(nestedA.failedActorIds).toEqual([])
+    const subBranchA = ctx.agents.get(nestedA.childSessionIds[0]!)!
+    await subBranchA.whenIdle()
+    expect(subBranchA.id).not.toBe(roomBranchA.id)
+    expect(ctx.collaboration.branchOf(subBranchA.session)).toEqual({
+      roomId: roomBranchB.id,
+      actorId: ActorId('model-a'),
+      ownerId: ActorId('alice'),
+    })
+    // roomBranchA remains parented to the root room and publishes back to it.
+    expect(ctx.collaboration.branchOf(roomBranchA.session)).toEqual({
+      roomId: room.session.id,
+      actorId: ActorId('model-a'),
+      ownerId: ActorId('alice'),
+    })
+    await ctx.collaboration.publishFromChild(subBranchA.session, ActorId('alice'))
+    await ctx.collaboration.publishFromChild(roomBranchA.session, ActorId('alice'))
+    expect(project(roomBranchB.session).messages.map(m => m.text)).toContain('sub A cross-check')
+    expect(project(room.session).messages.map(m => m.text)).toContain('room A reply')
+    expect(project(room.session).messages.map(m => m.text)).not.toContain('sub A cross-check')
+  })
 })

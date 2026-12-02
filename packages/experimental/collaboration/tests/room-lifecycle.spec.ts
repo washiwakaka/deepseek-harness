@@ -259,5 +259,17 @@ describe('collaboration room lifecycle', () => {
     })
     await ctx.collaboration.removeOccupant(room.session, ActorId('alice'), ActorId('bob'))
     expect(project(room.session).occupants).toEqual([ActorId('alice')])
+    // The creator cannot leave even when alone, preventing an orphan or claimable empty room.
+    await expect(ctx.collaboration.leaveRoom(room.session, ActorId('alice')))
+      .rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT' })
+  })
+
+  it('refuses re-claiming a historical room that was previously emptied', async () => {
+    const { ctx, room } = await setup([])
+    room.session.append('collaboration/occupant', { version: 1, actorId: ActorId('alice') })
+    room.session.append('collaboration/occupant-removed', { version: 1, actorId: ActorId('alice') })
+    await ctx.sessions.flush(room.session)
+    await expect(ctx.collaboration.claimRoom(room.session, ActorId('bob')))
+      .rejects.toMatchObject({ code: 'COLLAB_ACCESS_DENIED' })
   })
 })

@@ -231,7 +231,7 @@ describe('collaboration-room browser plugin', () => {
       })
     })
     expect(rowInjected.hooks.actors.getSnapshot()).toEqual(injected.hooks.actors.getSnapshot())
-    expect(thinkingRow?.inject?.()).toEqual({ hooks: { actors: injected.hooks.actors } })
+    expect(thinkingRow?.inject?.()).toEqual({ hooks: { actors: injected.hooks.actors, sessions: b.ctx.sessions.list } })
     expect(thinkingDock?.inject?.()).toEqual({ hooks: { actors: injected.hooks.actors } })
 
     await b.dispose()
@@ -286,7 +286,14 @@ describe('collaboration-room browser plugin', () => {
       occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
       mode: 'queue',
     }
-    await expect(send({ ...withChip, attachmentCount: 2 })).resolves.toBeUndefined()
+    await expect(send({ ...withChip, attachmentCount: 2 })).resolves.toEqual({
+      kind: 'error',
+      text: 'Attachments are not supported with @ mentions yet — remove attachments or send without @ mentions.',
+    })
+    await expect(send({
+      sessionId: 'sess-1', text: 'plain with image', draft: 'plain with image',
+      occurrences: [], attachmentCount: 2, mode: 'queue',
+    })).resolves.toBeUndefined()
     expect(b.postMessage).not.toHaveBeenCalled()
     await expect(send({ ...withChip, attachmentCount: 0, draft: '   ', text: '   ' })).resolves.toBeUndefined()
     expect(b.postMessage).not.toHaveBeenCalled()
@@ -356,11 +363,12 @@ describe('collaboration-room browser plugin', () => {
     const post = b.ctx.slots.entries('conversation.input.right')
       .find(entry => entry.component === RoomPostButton)
     const postInjected = post?.inject?.('sess-1' as SessionId as never) as {
-      branchInfo: (sessionId: string) => Promise<boolean>
+      branchInfo: (sessionId: string) => Promise<{ branch: boolean; owned: boolean }>
       post: (text: string, mentions?: readonly string[]) => Promise<string | undefined>
       promptWithRoom: (text: string, mentions?: readonly string[]) => Promise<string | undefined>
     }
-    await expect(postInjected.branchInfo('child-a')).resolves.toBe(true)
+    await expect(postInjected.branchInfo('child-a')).resolves.toEqual({ branch: true, owned: false })
+    await expect(postInjected.branchInfo('sess-1')).resolves.toEqual({ branch: false, owned: false })
     b.postMessage.mockImplementationOnce(async () => ({
       ok: true as const,
       value: { childSessionIds: [], failedActorIds: ['model-a'] },
@@ -377,13 +385,13 @@ describe('collaboration-room browser plugin', () => {
     expect(action).toMatchObject({ options: { id: 'collaboration-publish-reply', order: 20 } })
     const actionInjected = action?.inject?.('sess-1' as SessionId as never) as {
       publishReply: (messageId: string) => Promise<void>
-      branchInfo: (sessionId: string, messageId: string) => Promise<{ branch: boolean; ownReply: boolean }>
+      branchInfo: (sessionId: string, messageId: string) => Promise<{ branch: boolean; ownReply: boolean; owned: boolean }>
     }
     await actionInjected.publishReply('msg-7')
     expect(b.publish).toHaveBeenCalledWith('sess-1', 'alice', undefined, 'msg-7')
-    await expect(actionInjected.branchInfo('child-a', 'msg-1')).resolves.toEqual({ branch: true, ownReply: true })
-    await expect(actionInjected.branchInfo('child-a', 'msg-other')).resolves.toEqual({ branch: true, ownReply: false })
-    await expect(actionInjected.branchInfo('sess-1', 'msg-1')).resolves.toEqual({ branch: false, ownReply: false })
+    await expect(actionInjected.branchInfo('child-a', 'msg-1')).resolves.toEqual({ branch: true, ownReply: true, owned: false })
+    await expect(actionInjected.branchInfo('child-a', 'msg-other')).resolves.toEqual({ branch: true, ownReply: false, owned: false })
+    await expect(actionInjected.branchInfo('sess-1', 'msg-1')).resolves.toEqual({ branch: false, ownReply: false, owned: false })
 
     const rowMark = b.ctx.slots.entries('sidebar.session.row.trailing')
       .find(entry => entry.component === RoomRowMark)
@@ -1351,6 +1359,142 @@ describe('collaboration-room browser plugin', () => {
     // Without ctx.workspaces mounted, the observable falls back to an empty snapshot.
     expect(badgeInjected.hooks.workspaceList.getSnapshot()).toEqual({ items: [] })
     badgeInjected.hooks.workspaceList.subscribe(() => {})()
+    await fiber.dispose()
+  })
+
+  it('reloads mention models when business line, allowlist, or LLM catalog changes, and clears screen on logout', async () => {
+    const ctx = new Context()
+    const eventListeners = new Map<string, Set<() => void>>()
+    class Remote extends Service {
+      constructor() { super(ctx, 'remote') }
+      async $mount() { return async () => {} }
+      $on(event: string, listener: () => void) {
+        const set = eventListeners.get(event) ?? new Set()
+        set.add(listener)
+        eventListeners.set(event, set)
+        return () => { set.delete(listener) }
+      }
+    }
+    new Remote()
+    type IdentitySnap = {
+      current?: {
+        id: string
+        activeLineId?: string | null
+        memberships?: readonly { readonly lineId: string; readonly modelIds: readonly string[] }[]
+      }
+    }
+    let identitySnap: IdentitySnap = {
+      current: { id: 'alice', activeLineId: null, memberships: [] },
+    }
+    const idListeners = new Set<() => void>()
+    const pushIdentity = (next: IdentitySnap) => {
+      identitySnap = next
+      for (const listener of [...idListeners]) listener()
+    }
+    ctx.provide('identitySession' as never, {
+      getSnapshot: () => identitySnap,
+      subscribe: (listener: () => void) => {
+        idListeners.add(listener)
+        return () => { idListeners.delete(listener) }
+      },
+    } as never)
+    const listMentionModels = vi.fn(async () => ({
+      ok: true as const,
+      value: identitySnap.current?.activeLineId === 'core'
+        ? [{ id: 'p/m1', kind: 'ai' as const, name: 'M1' }]
+        : [],
+    }))
+    ctx.provide('remote.collaboration', {
+      listActors: vi.fn(async () => ({
+        ok: true as const,
+        value: [{ id: 'alice', kind: 'human' as const, name: 'Alice' }],
+      })),
+      listMentionModels,
+    })
+    ctx.provide('uiConversation', { events: { register: () => () => {} } })
+    ctx.provide('locale', new LocaleRuntime(ctx))
+    const clearSession = vi.fn()
+    ctx.provide('uiWorkspace', {
+      openSession: vi.fn(),
+      filterSessions: vi.fn(() => () => {}),
+      startSession: vi.fn(),
+      clearSession,
+    })
+    ctx.provide('sessions', stubSessions({
+      getSnapshot: () => ({
+        ids: ['room-1'],
+        byId: {
+          'room-1': {
+            id: 'room-1',
+            displayTitle: 'room',
+            running: false,
+            retainedBy: { mainView: 1 },
+            blank: false,
+            updatedAt: 0,
+          },
+        },
+        phase: 'ready' as const,
+        projectionsBySession: {},
+      }),
+    }))
+    ctx.provide('inputTriggers', { registerSource: () => () => {} })
+    await ctx.plugin(SlotRegistry)
+    ctx.slots.register({
+      name: 'root',
+      children: {
+        'conversation.header.leading': { kind: 'single', scope: 'root' },
+        'conversation.chat.node': { kind: 'keyed', scope: 'session' },
+        'conversation.input.right': { kind: 'list', scope: 'session' },
+        'conversation.composer.dock': { kind: 'list', scope: 'session' },
+        'conversation.chat.assistant-actions': { kind: 'list', scope: 'session' },
+      },
+    } as never, () => null)
+    const fiber = ctx.plugin({ inject: [...inject], apply: async (plugin: Context) => mountCollaborationUi(plugin, REMOTE) })
+    await fiber.await()
+    const badge = ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)
+    const injected = badge?.inject?.() as {
+      hooks: { actors: { getSnapshot: () => { mentionModels: readonly { id: string }[] } } }
+    }
+    await vi.waitFor(() => { expect(listMentionModels).toHaveBeenCalledTimes(1) })
+    expect(injected.hooks.actors.getSnapshot().mentionModels).toEqual([])
+
+    // Joining/activating a line immediately refreshes mentionModels for the same account.
+    pushIdentity({
+      current: {
+        id: 'alice',
+        activeLineId: 'core',
+        memberships: [{ lineId: 'core', modelIds: [] }],
+      },
+    })
+    await vi.waitFor(() => {
+      expect(injected.hooks.actors.getSnapshot().mentionModels).toEqual([{ id: 'p/m1', kind: 'ai', name: 'M1' }])
+    })
+    const callsAfterLine = listMentionModels.mock.calls.length
+
+    // Updating the line model allowlist also refreshes mentionModels.
+    pushIdentity({
+      current: {
+        id: 'alice',
+        activeLineId: 'core',
+        memberships: [{ lineId: 'core', modelIds: ['p/m1'] }],
+      },
+    })
+    await vi.waitFor(() => {
+      expect(listMentionModels.mock.calls.length).toBeGreaterThan(callsAfterLine)
+    })
+    const callsAfterAllowlist = listMentionModels.mock.calls.length
+
+    // Host LLM catalog updates force a mentionModels reload.
+    for (const listener of eventListeners.get('llm/models-updated') ?? []) listener()
+    for (const listener of eventListeners.get('llm/adapters-updated') ?? []) listener()
+    await vi.waitFor(() => {
+      expect(listMentionModels.mock.calls.length).toBeGreaterThan(callsAfterAllowlist)
+    })
+
+    // Signing out clears the active screen immediately.
+    pushIdentity({})
+    expect(clearSession).toHaveBeenCalled()
     await fiber.dispose()
   })
 })
