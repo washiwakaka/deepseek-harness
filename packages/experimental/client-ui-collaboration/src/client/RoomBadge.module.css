@@ -159,7 +159,12 @@
   cursor: default;
 }
 
+.workspace > svg {
+  flex-shrink: 0;
+}
+
 .workspaceTitle {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

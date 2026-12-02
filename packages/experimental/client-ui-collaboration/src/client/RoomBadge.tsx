@@ -104,6 +104,7 @@ export function RoomBadge({
   const selectedHumanId = useActors(value => value.selectedHumanId)
   const localAccounts = useActors(value => value.localAccounts)
   const branchIds = useActors(value => value.branchIds ?? [])
+  const canCreateWorkspace = useActors(value => value.canCreateWorkspace !== false)
   const room = useSessions(list => occupantsOf(list))
   const mainSession = useSessions(list => mainSessionOf(list, selectedHumanId))
   const workspaceItems = useWorkspaceList(value => value.items)
@@ -130,6 +131,7 @@ export function RoomBadge({
   useEffect(() => {
     setError(null)
     setPickerOpen(false)
+    setSwitchedWorkspace(null)
     if (mainSessionId === undefined || selectedHumanId === undefined || branchInfo === undefined) {
       setQueriedBranch(null)
       return
@@ -239,6 +241,7 @@ export function RoomBadge({
           {renderFactorySlot('workspace.picker', {
             open: pickerOpen,
             anchorRef: workspaceAnchor,
+            allowAdd: canCreateWorkspace,
             selectedId: activeWorkspaceId as WorkspaceId | undefined,
             onPick: (pickedId) => {
               setPickerOpen(false)

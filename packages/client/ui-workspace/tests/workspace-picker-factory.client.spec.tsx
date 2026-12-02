@@ -35,7 +35,7 @@ const ALPHA = 'w-alpha' as WorkspaceId
 const ADD = '添加工作区…'
 
 /** Test-owned consumer surface: another plugin's dialog that owns the anchor, open state, and pick meaning. */
-function ImportDialog({ renderFactorySlot }: PropsRenderFactories) {
+function ImportDialog({ renderFactorySlot, allowAdd }: PropsRenderFactories & { readonly allowAdd?: boolean | undefined }) {
   const anchorRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<WorkspaceId | undefined>(undefined)
@@ -46,6 +46,7 @@ function ImportDialog({ renderFactorySlot }: PropsRenderFactories) {
       {renderFactorySlot('workspace.picker', {
         open,
         anchorRef,
+        ...allowAdd === undefined ? {} : { allowAdd },
         selectedId: picked,
         onPick: (workspaceId) => {
           setOpen(false)
@@ -76,7 +77,7 @@ const probeFlowPlugin = {
  * The assembled consumer dialog over one existing Workspace.
  * @returns the runtime, with ui-workspace and its context-menu dependency mounted.
  */
-async function bench(): Promise<SlotTestRuntime> {
+async function bench(options?: { readonly allowAdd?: boolean }): Promise<SlotTestRuntime> {
   const runtime = await SlotTestRuntime.create()
   runtime.ctx.provide('shortcuts', { register: () => () => {}, catalog: createSnapshotStore([]) })
   runtime.ctx.provide('layout', { selectPanel: vi.fn(), beginNavigation: () => new AbortController().signal })
@@ -98,7 +99,8 @@ async function bench(): Promise<SlotTestRuntime> {
   })
   await runtime.mount({ inject: [...injectMenus], apply: applyMenus }, syncedConfig({ resolutionTimeoutMs: 1000 }))
   await runtime.mount({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 }))
-  await runtime.root.declare({} as never, ImportDialog as never)
+  const Dialog = (props: PropsRenderFactories) => <ImportDialog {...props} allowAdd={options?.allowAdd} />
+  await runtime.root.declare({} as never, Dialog as never)
   runtime.renderRoot()
   return runtime
 }
@@ -163,6 +165,20 @@ describe('workspace.picker Factory', () => {
       expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Alpha', ADD])
       await flow.dispose()
       expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Alpha'])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('hides Add workspace and suppresses the directory flow when allowAdd is false', async () => {
+    const runtime = await bench({ allowAdd: false })
+    try {
+      await runtime.mount(probeFlowPlugin)
+      openMenu()
+      expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Alpha'])
+      expect(screen.queryByRole('button', { name: 'probe pick' })).toBeNull()
+      await runtime.workspaces.update((draft) => { draft.items = [] as never })
+      expect(screen.queryByRole('button', { name: 'probe pick' })).toBeNull()
     } finally {
       await runtime.dispose()
     }

@@ -68,17 +68,33 @@ export function RoomPostButton({
   const humans = useActors(snapshot => snapshot.actors.filter(actor => actor.kind === 'human'))
   const selectedHumanId = useActors(snapshot => snapshot.selectedHumanId)
   const selectedWorkspaceId = useActors(snapshot => snapshot.selectedWorkspaceId)
+  const canCreateWorkspace = useActors(snapshot => snapshot.canCreateWorkspace !== false)
   const workspaceItems = useWorkspaceList(snapshot => snapshot.items)
   const roomWorkspace = workspaceItems.find(item => item.sessionIds.includes(sessionId))
   const selectedWorkspace = selectedWorkspaceId === undefined
     ? undefined
     : workspaceItems.find(item => item.workspaceId === selectedWorkspaceId)
   const activeWorkspace = selectedWorkspace ?? roomWorkspace
-  const isCustomWorkspace = selectedWorkspaceId !== undefined
-    && selectedWorkspaceId !== roomWorkspace?.workspaceId
+  const isCustomWorkspace = selectedWorkspace !== undefined
+    && selectedWorkspace.workspaceId !== roomWorkspace?.workspaceId
+  const seenSelectedWorkspace = useRef<string | undefined>(undefined)
   const workspaceAnchor = useRef<HTMLButtonElement>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   useEffect(() => { setPickerOpen(false) }, [sessionId])
+  useEffect(() => {
+    if (selectedWorkspaceId === undefined) {
+      seenSelectedWorkspace.current = undefined
+      return
+    }
+    if (selectedWorkspace !== undefined) {
+      seenSelectedWorkspace.current = selectedWorkspace.workspaceId
+      return
+    }
+    if (selectWorkspace !== undefined && seenSelectedWorkspace.current === selectedWorkspaceId) {
+      seenSelectedWorkspace.current = undefined
+      selectWorkspace(undefined)
+    }
+  }, [selectWorkspace, selectedWorkspace, selectedWorkspaceId])
   const mentions = roomMentionIds(occurrences, [
     ...humans.map(human => human.id).filter(id => id !== selectedHumanId),
     ...mentionModels.map(model => model.id),
@@ -109,8 +125,12 @@ export function RoomPostButton({
   }, [thinking])
   const text = draft.trim()
   const busy = sending || phase !== 'plain'
+  const workspaceDisabled = busy || selectedHumanId === undefined
   const postDisabled = busy || text === '' || selectedHumanId === undefined
   const promptDisabled = busy || text === ''
+  useEffect(() => {
+    if (workspaceDisabled) setPickerOpen(false)
+  }, [workspaceDisabled])
 
   const finish = (action: () => Promise<string | void>): void => {
     setSending(true)
@@ -158,7 +178,7 @@ export function RoomPostButton({
                 aria-haspopup="menu"
                 aria-expanded={pickerOpen}
                 title={activeWorkspace?.path}
-                disabled={busy}
+                disabled={workspaceDisabled}
                 onClick={() => { setPickerOpen(open => !open) }}
               >
                 <IconFolderCloseRegular size={14} />
@@ -170,7 +190,8 @@ export function RoomPostButton({
               {renderFactorySlot('workspace.picker', {
                 open: pickerOpen,
                 anchorRef: workspaceAnchor,
-                selectedId: (selectedWorkspaceId ?? roomWorkspace?.workspaceId) as WorkspaceId | undefined,
+                allowAdd: canCreateWorkspace,
+                selectedId: (selectedWorkspace?.workspaceId ?? roomWorkspace?.workspaceId) as WorkspaceId | undefined,
                 onPick: (pickedId) => {
                   setPickerOpen(false)
                   selectWorkspace(

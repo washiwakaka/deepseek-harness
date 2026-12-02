@@ -1267,4 +1267,155 @@ describe('collaboration-room views', () => {
     const chips = screen.getAllByRole('button', { name: 'branch.open' })
     expect(chips.map(el => el.textContent)).toEqual(['Flash 分叉 · Alice'])
   })
+
+  it('clears a switched workspace override when leaving and returning to a branch', async () => {
+    const roomId = SessionId('room')
+    const branchId = SessionId('child-1')
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [branchId] },
+      ],
+    }
+    const listFor = (activeId: SessionId) => ({
+      ids: [roomId, branchId],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: activeId === roomId ? { mainView: 1 } : {} },
+        [branchId]: { id: branchId, parentId: roomId, cwd: '/docs', retainedBy: activeId === branchId ? { mainView: 1 } : {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [roomId]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice'],
+              children: { k: branchId },
+              childOwners: { [branchId]: 'alice' },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never)
+    let currentServerWs = { roomId: 'room', actorId: 'model-a', ownerId: 'alice', cwd: '/docs', workspaceId: 'ws-docs' }
+    const branchInfo = vi.fn(async (id: string) => (id === branchId ? currentServerWs : undefined))
+    const setBranchWorkspace = vi.fn(async () => ({ workspaceId: 'ws-fe', cwd: '/fe' }))
+    const renderFactorySlot = (name: string, props: { open?: boolean; allowAdd?: boolean; onPick?: (id: string) => void }) => (
+      name === 'workspace.picker' && props.open
+        ? <button type="button" data-allow-add={String(props.allowAdd)} onClick={() => { props.onPick?.('ws-fe') }}>Pick FE</button>
+        : null
+    )
+    const { rerender } = render(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true, canCreateWorkspace: false })}
+      useSessions={selectList(listFor(branchId))}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot as never}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={branchInfo}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    fireEvent.click(screen.getByRole('button', { name: 'workspace.branchAria' }))
+    const pickBtn = screen.getByRole('button', { name: 'Pick FE' })
+    expect(pickBtn.getAttribute('data-allow-add')).toBe('false')
+    fireEvent.click(pickBtn)
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'workspace.branchAria' }).textContent).toBe('Frontend')
+    })
+    // Switch away to the room while another tab moves the branch back to Docs.
+    currentServerWs = { roomId: 'room', actorId: 'model-a', ownerId: 'alice', cwd: '/docs', workspaceId: 'ws-docs' }
+    rerender(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true, canCreateWorkspace: false })}
+      useSessions={selectList(listFor(roomId))}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={branchInfo}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    rerender(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true, canCreateWorkspace: false })}
+      useSessions={selectList(listFor(branchId))}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={branchInfo}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'workspace.branchAria' }).textContent).toBe('Docs')
+    })
+  })
+
+  it('resets a deleted selected workspace, disables targeting while unsigned, and forwards allowAdd', async () => {
+    const roomId = SessionId('room')
+    const selectWorkspace = vi.fn()
+    const twoWorkspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [] },
+      ],
+    }
+    const afterDelete = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] },
+      ],
+    }
+    const seenAllowAdd: Array<boolean | undefined> = []
+    const renderFactorySlot = (name: string, props: { open?: boolean; allowAdd?: boolean }) => {
+      if (name === 'workspace.picker') seenAllowAdd.push(props.allowAdd)
+      return null
+    }
+    const baseProps = {
+      t,
+      useInput: (select: (state: InputState) => InputState) => select(inputState({ draft: 'hi', phase: 'plain' })),
+      inputActions: { setDraft: vi.fn() } as never,
+      sessionId: roomId,
+      post: vi.fn(async () => {}),
+      promptWithRoom: vi.fn(async () => {}),
+      publish: vi.fn(async () => {}),
+      branchInfo: vi.fn(async () => false),
+      selectWorkspace,
+      thinking: vi.fn(),
+      useSessions: selectList(),
+      renderFactorySlot: renderFactorySlot as never,
+    }
+    const { rerender } = render(<PostButton
+      {...baseProps}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', selectedWorkspaceId: 'ws-fe', canCreateWorkspace: false })}
+      useWorkspaceList={(select: (snapshot: typeof twoWorkspaces) => unknown) => select(twoWorkspaces)}
+    /> as never)
+    const wsBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'workspace.targetAria' })
+    expect(wsBtn.disabled).toBe(false)
+    expect(wsBtn.getAttribute('data-custom')).toBe('true')
+    expect(seenAllowAdd.at(-1)).toBe(false)
+    // Deleting ws-fe clears the stale selection instead of keeping a dangling id.
+    rerender(<PostButton
+      {...baseProps}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', selectedWorkspaceId: 'ws-fe', canCreateWorkspace: false })}
+      useWorkspaceList={(select: (snapshot: typeof afterDelete) => unknown) => select(afterDelete)}
+    /> as never)
+    await vi.waitFor(() => {
+      expect(selectWorkspace).toHaveBeenCalledWith(undefined)
+    })
+    expect(wsBtn.getAttribute('data-custom')).toBeNull()
+    // Unsigned state disables the target workspace button.
+    rerender(<PostButton
+      {...baseProps}
+      useActors={selectRoster({ actors: humans, selectedHumanId: undefined, localAccounts: true, canCreateWorkspace: false })}
+      useWorkspaceList={(select: (snapshot: typeof afterDelete) => unknown) => select(afterDelete)}
+    /> as never)
+    expect(wsBtn.disabled).toBe(true)
+  })
 })

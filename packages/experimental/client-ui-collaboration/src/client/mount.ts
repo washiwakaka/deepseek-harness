@@ -166,18 +166,35 @@ function registerCollaborationUi(ctx: ClientContext): void {
       })
     }
     const identity = ctx.get('identitySession') as {
-      getSnapshot(): { current?: { id: string; admin?: boolean } }
+      getSnapshot(): {
+        current?: {
+          id: string
+          admin?: boolean
+          seedAdmin?: boolean
+          capabilities?: readonly string[]
+        }
+      }
       subscribe(listener: () => void): () => void
     } | undefined
     const applyIdentity = (): void => {
       actors.setLocalAccounts(identity !== undefined)
       const current = identity?.getSnapshot().current
+      actors.setCanCreateWorkspace(
+        identity === undefined
+          ? true
+          : current !== undefined && (
+            current.admin === true
+            || current.seedAdmin === true
+            || current.capabilities?.includes('workspace') === true
+          ),
+      )
       if (current === undefined) {
         if (identity !== undefined) actors.clearHuman()
         return
       }
       actors.selectHuman(current.id)
     }
+    applyIdentity()
     void ctx.remote.collaboration.listActors().then((result) => {
       if (cancelled || !result.ok) return
       actors.set(result.value)
@@ -190,6 +207,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
       loadMentions(actors.getSnapshot().selectedHumanId)
     })
     const unsubIdentity = identity?.subscribe(() => {
+      applyIdentity()
       void ctx.remote.collaboration.listActors().then((result) => {
         if (cancelled || !result.ok) return
         actors.set(result.value)

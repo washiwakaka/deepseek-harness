@@ -20,6 +20,8 @@ describe('ActorRosterStore', () => {
       thinking: false,
       branchIds: [],
       localAccounts: false,
+      selectedWorkspaceId: undefined,
+      canCreateWorkspace: true,
     })
     store.set([modelA, alice, bob])
     expect(store.getSnapshot()).toEqual({
@@ -30,11 +32,18 @@ describe('ActorRosterStore', () => {
       thinking: false,
       branchIds: [],
       localAccounts: false,
+      selectedWorkspaceId: undefined,
+      canCreateWorkspace: true,
     })
     expect(seen).toEqual(['alice'])
     unsubscribe()
     store.set([])
     expect(seen).toEqual(['alice'])
+    store.setCanCreateWorkspace(false)
+    store.setCanCreateWorkspace(false)
+    expect(store.getSnapshot().canCreateWorkspace).toBe(false)
+    store.setCanCreateWorkspace(true)
+    expect(store.getSnapshot().canCreateWorkspace).toBe(true)
   })
 
   it('keeps the selected human across roster refreshes', () => {
