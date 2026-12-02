@@ -261,6 +261,15 @@ describe('collaboration projection events', () => {
         childSessionId: SessionId('child-fe'),
         throughSeq: SessionSeq(1),
       }, SessionSeq(3)),
+      // Re-invoking the same child for the same message keeps messageBranches deduplicated.
+      event('collaboration/actor-invoked', {
+        version: 1,
+        actorId: ActorId('model-a'),
+        ownerId: ActorId('bob'),
+        workspaceId: fe,
+        childSessionId: SessionId('child-fe'),
+        throughSeq: SessionSeq(1),
+      }, SessionSeq(4)),
     ])
     expect(state.childWorkspaces[SessionId('child-fe')]).toBe(fe)
     expect(state.messageBranches['1']).toEqual([SessionId('child-fe')])

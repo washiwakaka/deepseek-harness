@@ -1342,6 +1342,15 @@ describe('collaboration-room browser plugin', () => {
     // Signing out immediately revokes workspace creation.
     pushIdentity(undefined)
     expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(false)
+    // Unsigned setBranchWorkspace is a safe no-op returning undefined.
+    const badgeInjected = badge?.inject?.() as {
+      setBranchWorkspace: (sessionId: string, workspaceId: string) => Promise<unknown>
+      hooks: { workspaceList: { getSnapshot: () => { items: readonly unknown[] }; subscribe: (l: () => void) => () => void } }
+    }
+    expect(await badgeInjected.setBranchWorkspace('child-a', 'ws-fe')).toBeUndefined()
+    // Without ctx.workspaces mounted, the observable falls back to an empty snapshot.
+    expect(badgeInjected.hooks.workspaceList.getSnapshot()).toEqual({ items: [] })
+    badgeInjected.hooks.workspaceList.subscribe(() => {})()
     await fiber.dispose()
   })
 })

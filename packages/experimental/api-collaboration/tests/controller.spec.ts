@@ -605,9 +605,17 @@ describe('collaboration Remote', () => {
     expect(api.branchInfo(child, new AbortController().signal)).toMatchObject({
       roomId: room.id,
       actorId: 'model-a',
+      ownerId: 'alice',
       cwd: feDir,
       workspaceId: feId,
     })
+
+    const subPosted = await api.postBranchMessage(
+      child,
+      { actorId: 'alice', text: '@A check be', mentions: ['model-a'], workspaceId: beId },
+      new AbortController().signal,
+    )
+    expect(subPosted.childSessionIds).toHaveLength(1)
 
     const moved = await api.setBranchWorkspace(child, 'alice', beId, new AbortController().signal)
     expect(moved).toEqual({ workspaceId: beId, cwd: beDir })
@@ -622,5 +630,10 @@ describe('collaboration Remote', () => {
     } catch (error: unknown) {
       expect(remoteErrorOf(error)).toMatchObject({ code: 'collaboration/invalid-argument' })
     }
+
+    // Non-CollaborationError failures from setBranchWorkspace are rethrown unchanged.
+    ctx.collaboration.setBranchWorkspace = async () => { throw new Error('unexpected io') }
+    await expect(api.setBranchWorkspace(child, 'alice', beId, new AbortController().signal))
+      .rejects.toThrow('unexpected io')
   })
 })

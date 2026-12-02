@@ -1206,10 +1206,10 @@ export class CollaborationService extends Service {
   private workspaceOf(session: Session): Workspace | undefined {
     const list = this.ctx.get('workspaceRegistry')?.list()
     if (list === undefined) return undefined
-    const attached = list.find(item => item.sessionIds.includes(session.id))
-    if (attached !== undefined) return attached
     const cwd = this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd
-    return cwd === undefined ? undefined : list.find(item => item.path === cwd)
+    const byCwd = cwd === undefined ? undefined : list.find(item => item.path === cwd)
+    if (byCwd !== undefined) return byCwd
+    return list.find(item => item.sessionIds.includes(session.id))
   }
 
   private resolveTargetWorkspace(

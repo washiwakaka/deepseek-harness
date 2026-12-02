@@ -1418,4 +1418,261 @@ describe('collaboration-room views', () => {
     /> as never)
     expect(wsBtn.disabled).toBe(true)
   })
+
+  it('keeps newly created workspace selection before list push, disables empty non-add picker, and handles onClose', async () => {
+    const roomId = SessionId('room')
+    const selectWorkspace = vi.fn()
+    const initialWorkspaces = {
+      items: [{ workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] }],
+    }
+    const emptyWorkspaces = { items: [] }
+    let latestClose: (() => void) | undefined
+    const renderFactorySlot = (name: string, props: { open?: boolean; onClose?: () => void }) => {
+      if (name === 'workspace.picker') latestClose = props.onClose
+      return name === 'workspace.picker' && props.open ? <div role="menu">picker</div> : null
+    }
+    const baseProps = {
+      t,
+      useInput: (select: (state: InputState) => InputState) => select(inputState({ draft: 'hi', phase: 'plain' })),
+      inputActions: { setDraft: vi.fn() } as never,
+      sessionId: roomId,
+      post: vi.fn(async () => {}),
+      promptWithRoom: vi.fn(async () => {}),
+      publish: vi.fn(async () => {}),
+      branchInfo: vi.fn(async () => false),
+      selectWorkspace,
+      thinking: vi.fn(),
+      useSessions: selectList(),
+      renderFactorySlot: renderFactorySlot as never,
+    }
+    // Newly created ws-new not yet present in workspaceItems must NOT be cleared.
+    const { rerender } = render(<PostButton
+      {...baseProps}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', selectedWorkspaceId: 'ws-new', canCreateWorkspace: true })}
+      useWorkspaceList={(select: (snapshot: typeof initialWorkspaces) => unknown) => select(initialWorkspaces)}
+    /> as never)
+    expect(selectWorkspace).not.toHaveBeenCalled()
+    const wsBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'workspace.targetAria' })
+    fireEvent.click(wsBtn)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    fireEvent.click(wsBtn)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(wsBtn)
+    latestClose?.()
+    await vi.waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
+    // With no workspaces and allowAdd=false, the workspace button is disabled so aria-expanded cannot stick.
+    rerender(<PostButton
+      {...baseProps}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', canCreateWorkspace: false })}
+      useWorkspaceList={(select: (snapshot: typeof emptyWorkspaces) => unknown) => select(emptyWorkspaces)}
+    /> as never)
+    expect(wsBtn.disabled).toBe(true)
+  })
+
+  it('guards RoomBadge branch switch concurrency across session changes, handles errors/fallbacks, and disables empty non-add picker', async () => {
+    const branchA = SessionId('child-a')
+    const branchB = SessionId('child-b')
+    const roomId = SessionId('room')
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [branchA, branchB] },
+      ],
+    }
+    const emptyWorkspaces = { items: [] }
+    const listFor = (activeId: SessionId, cwd?: string) => ({
+      ids: [roomId, branchA, branchB],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: {} },
+        [branchA]: { id: branchA, parentId: roomId, cwd, retainedBy: activeId === branchA ? { mainView: 1 } : {} },
+        [branchB]: { id: branchB, parentId: roomId, cwd: '/fe', retainedBy: activeId === branchB ? { mainView: 1 } : {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [roomId]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice'],
+              children: { a: branchA, b: branchB },
+              childOwners: { [branchA]: 'alice', [branchB]: 'alice' },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never)
+    let rejectSwitchA!: (err: Error) => void
+    const setBranchWorkspace = vi.fn(() => new Promise<{ workspaceId: string; cwd: string }>((_resolve, reject) => {
+      rejectSwitchA = reject
+    }))
+    let latestClose: (() => void) | undefined
+    const renderFactorySlot = (name: string, props: { open?: boolean; onPick?: (id: string) => void; onClose?: () => void }) => {
+      if (name === 'workspace.picker') latestClose = props.onClose
+      return name === 'workspace.picker' && props.open
+        ? (
+          <div role="menu">
+            <button type="button" onClick={() => { props.onPick?.('ws-docs') }}>Pick Docs</button>
+            <button type="button" onClick={() => { props.onPick?.('ws-fe') }}>Pick FE</button>
+          </div>
+        )
+        : null
+    }
+    // 1. Unregistered cwd falls back to basenameOf(cwd) (stripping trailing slashes) and handles branchInfo rejection.
+    const { rerender } = render(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true, canCreateWorkspace: true })}
+      useSessions={selectList(listFor(branchA, '/tmp/custom-repo///'))}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => { throw new Error('offline') })}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    const wsBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'workspace.branchAria' })
+    expect(wsBtn.textContent).toBe('custom-repo')
+
+    // 2. Start an in-flight switch on branchA, then switch mainSession to branchB before it settles.
+    fireEvent.click(wsBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick Docs' }))
+    expect(wsBtn.disabled).toBe(true)
+    rerender(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true, canCreateWorkspace: true })}
+      useSessions={selectList(listFor(branchB, '/fe'))}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+      renderFactorySlot={renderFactorySlot}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'alice', cwd: '/fe', workspaceId: 'ws-fe' }))}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    // branchB is immediately interactive (not locked by branchA's in-flight request).
+    expect(wsBtn.disabled).toBe(false)
+    // Late rejection from branchA must not surface an error on branchB.
+    rejectSwitchA(new Error('branch A failed'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(screen.queryByText('branch A failed')).toBeNull()
+
+    // 3. Picking the already-active workspace is a no-op; onClose closes menu; real failure on branchB surfaces error.
+    setBranchWorkspace.mockClear()
+    fireEvent.click(wsBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick FE' }))
+    expect(setBranchWorkspace).not.toHaveBeenCalled()
+    fireEvent.click(wsBtn)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    latestClose?.()
+    await vi.waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
+    setBranchWorkspace.mockRejectedValueOnce(new Error('switch boom'))
+    fireEvent.click(wsBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick Docs' }))
+    await vi.waitFor(() => { expect(screen.getByText('switch boom')).toBeTruthy() })
+
+    // 4. Empty workspaces with allowAdd=false disables the button and falls back label when cwd is absent.
+    rerender(<Badge
+      t={t}
+      selectHuman={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', localAccounts: true, canCreateWorkspace: false })}
+      useSessions={selectList(listFor(branchA, undefined))}
+      useWorkspaceList={(select: (snapshot: typeof emptyWorkspaces) => unknown) => select(emptyWorkspaces)}
+      renderFactorySlot={renderFactorySlot}
+      leave={vi.fn(async () => {})}
+      removeOccupant={vi.fn(async () => {})}
+      branchInfo={vi.fn(async () => ({ roomId: 'room', actorId: 'model-a', ownerId: 'alice' }))}
+      setBranchWorkspace={setBranchWorkspace}
+    /> as never)
+    expect(wsBtn.disabled).toBe(true)
+    expect(wsBtn.textContent).toBe('workspace.branchLabel')
+  })
+
+  it('labels nested cross-workspace sub-branches even when targeting the root room workspace, and hides invisible branches', () => {
+    const roomId = SessionId('room')
+    const branchFe = SessionId('branch-fe')
+    const subDocs = SessionId('sub-docs')
+    const hiddenOther = SessionId('hidden-bob')
+    const workspaces = {
+      items: [
+        { workspaceId: 'ws-docs', title: 'Docs', path: '/docs', sessionIds: [roomId, subDocs] },
+        { workspaceId: 'ws-fe', title: 'Frontend', path: '/fe', sessionIds: [branchFe] },
+      ],
+    }
+    const nestedList = {
+      ids: [roomId, branchFe, subDocs],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: {} },
+        [branchFe]: { id: branchFe, parentId: roomId, title: 'A 分叉 · Alice', retainedBy: { mainView: 1 } },
+        [subDocs]: { id: subDocs, parentId: branchFe, title: 'B 分叉 · Alice', displayTitle: 'B 分叉 · Alice', retainedBy: {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [branchFe]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice', 'bob'],
+              children: { k: subDocs, o: hiddenOther },
+              childOwners: { [subDocs]: 'alice', [hiddenOther]: 'bob' },
+              childWorkspaces: { [subDocs]: 'ws-docs' },
+              messageBranches: { '0': [subDocs, hiddenOther] },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    const { rerender } = render(<MessageView
+      t={t}
+      node={messageNode({ actorId: 'alice', name: 'Alice', kind: 'human', text: '@B check docs' })}
+      openSession={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useRoomSessions={selectList(nestedList)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+    /> as never)
+    expect(screen.getAllByRole('button', { name: 'branch.open' }).map(el => el.textContent))
+      .toEqual(['B 分叉 · Alice · Docs'])
+
+    // Root room legacy branch without recorded childWorkspaces still infers cross-workspace via sessionIds.
+    const rootList = {
+      ids: [roomId, branchFe],
+      byId: {
+        [roomId]: { id: roomId, title: 'Docs room', retainedBy: { mainView: 1 } },
+        [branchFe]: { id: branchFe, parentId: roomId, title: 'A 分叉 · Alice', retainedBy: {} },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        [roomId]: {
+          state: 'ready',
+          error: null,
+          values: {
+            collaboration: {
+              occupants: ['alice'],
+              children: { k: branchFe },
+              childOwners: { [branchFe]: 'alice' },
+              messageBranches: { '0': [branchFe] },
+              messages: [],
+              watermarks: {},
+            },
+          },
+        },
+      },
+    } as never
+    rerender(<MessageView
+      t={t}
+      node={messageNode({ actorId: 'alice', name: 'Alice', kind: 'human', text: '@A legacy' })}
+      openSession={vi.fn()}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      useRoomSessions={selectList(rootList)}
+      useWorkspaceList={(select: (snapshot: typeof workspaces) => unknown) => select(workspaces)}
+    /> as never)
+    expect(screen.getAllByRole('button', { name: 'branch.open' }).map(el => el.textContent))
+      .toEqual(['A 分叉 · Alice · Frontend'])
+  })
 })

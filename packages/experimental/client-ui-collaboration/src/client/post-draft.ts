@@ -41,6 +41,7 @@ export interface CollaborationRemote {
       value: {
         roomId: string
         actorId: string
+        ownerId?: string
         replyIds: readonly string[]
         cwd?: string
         workspaceId?: string
@@ -93,6 +94,7 @@ export function firstHumanId(actors: readonly CollaborationActorRow[]): string |
  * @param text - non-empty room body.
  * @param actorId - test author; omitted uses the first human from `listActors`.
  * @param mentions - optional AI occupant ids to wake; omitted posts without a child turn.
+ * @param workspaceId - optional target Workspace id for branches opened by this post.
  * @returns started branch Session ids and mentioned AI ids whose branch failed to start.
  * @throws the Remote failure, or `collaboration/invalid-argument` when no human occupant exists.
  */
