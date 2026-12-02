@@ -15,6 +15,7 @@ import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import CollaborationService, {
   ActorId,
   COLLABORATION_MENTION_INSTRUCTION,
+  CollaborationError,
   ROOM_ASSISTANT_LABEL,
   ROOM_USER_LABEL,
   branchTitle,
@@ -30,7 +31,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function stubService(ctx: Context, name: 'sessionTitle' | 'workspaceRegistry', value: object): void {
+function stubService(ctx: Context, name: 'sessionTitle' | 'workspaceRegistry' | 'workingDirectory', value: object): void {
   const existing = ctx.get(name)
   if (existing === undefined) {
     ctx.provide(name, value as never)
@@ -953,14 +954,16 @@ describe('cross-workspace collaboration branches', () => {
       get: (id: import('@deepseek-ai/dsh-workspace').WorkspaceId) => workspaces.get(id),
     })
     const activeDirs = new Map<string, string>()
-    const setDir = vi.fn(async (agent: { session: { id: string } }, path: string) => {
+    let setOverride: ((agent: { session: { id: string } }, path: string, signal?: AbortSignal) => Promise<string>) | undefined
+    const setDir = vi.fn(async (agent: { session: { id: string } }, path: string, signal?: AbortSignal) => {
+      if (setOverride !== undefined) return await setOverride(agent, path, signal)
       activeDirs.set(agent.session.id, path)
       return path
     })
-    ctx.provide('workingDirectory' as never, {
+    stubService(ctx, 'workingDirectory', {
       get: (session: { id: string }) => activeDirs.get(session.id),
       set: setDir,
-    } as never)
+    })
 
     await ctx.collaboration.postMessage(room.session, {
       actorId: ActorId('alice'),
@@ -1007,6 +1010,20 @@ describe('cross-workspace collaboration branches', () => {
     const subDefaultAgent = ctx.agents.get(subDefault.childSessionIds[0]!)!
     expect(subDefaultAgent.session.header.cwd).toBe(beDir)
 
+    // Simulate branch still listed under feId.sessionIds (original creation
+    // attachment) while its active working directory is now beDir.
+    ;(workspaces.get(feId)!.sessionIds as string[]).push(branch.session.id)
+
+    // Targeting beId (branch's active directory) normalizes to the same key as
+    // omitting workspaceId, reusing subDefault instead of creating a duplicate.
+    const subSameAsActive = await ctx.collaboration.postBranchMessage(branch.session, {
+      actorId: ActorId('bob'),
+      text: '@B explicit current dir',
+      mentions: [ActorId('model-b')],
+      workspaceId: beId,
+    })
+    expect(subSameAsActive.childSessionIds).toEqual(subDefault.childSessionIds)
+
     // Simulate inherited workspace-root/change still pointing to beDir on the new child.
     setDir.mockClear()
     const subTarget = await ctx.collaboration.postBranchMessage(branch.session, {
@@ -1018,9 +1035,40 @@ describe('cross-workspace collaboration branches', () => {
     const subTargetAgent = ctx.agents.get(subTarget.childSessionIds[0]!)!
     expect(subTargetAgent.session.header.cwd).toBe(feDir)
     expect(setDir).toHaveBeenCalledWith(subTargetAgent, feDir)
+    expect(project(branch.session).childWorkspaces[subTargetAgent.id]).toBe(feId)
     expect(ctx.collaboration.branchWorkingDirectory(subTargetAgent.session)).toEqual({
       cwd: feDir,
       workspaceId: feId,
     })
+
+    // Unknown workspace rejects setBranchWorkspace.
+    await expect(ctx.collaboration.setBranchWorkspace(
+      branch,
+      ActorId('bob'),
+      brandString<import('@deepseek-ai/dsh-workspace').WorkspaceId>('ws-missing'),
+    )).rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT' })
+
+    // workingDirectory.set failures wrap plain errors, rethrow CollaborationError, and honor abort.
+    setOverride = async () => { throw new Error('disk offline') }
+    await expect(ctx.collaboration.setBranchWorkspace(branch, ActorId('bob'), feId))
+      .rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT', message: 'disk offline' })
+
+    setOverride = async () => { throw new CollaborationError('custom deny', 'COLLAB_ACCESS_DENIED') }
+    await expect(ctx.collaboration.setBranchWorkspace(branch, ActorId('bob'), feId))
+      .rejects.toMatchObject({ code: 'COLLAB_ACCESS_DENIED', message: 'custom deny' })
+
+    const abort = new AbortController()
+    setOverride = async () => {
+      abort.abort()
+      throw new Error('aborted')
+    }
+    await expect(ctx.collaboration.setBranchWorkspace(branch, ActorId('bob'), feId, abort.signal))
+      .rejects.toThrow('aborted')
+
+    // Missing workingDirectory service rejects cleanly.
+    const origGet = ctx.get.bind(ctx)
+    ctx.get = ((key: string) => (key === 'workingDirectory' ? undefined : origGet(key as never))) as typeof ctx.get
+    await expect(ctx.collaboration.setBranchWorkspace(branch, ActorId('bob'), feId))
+      .rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT' })
   })
 })

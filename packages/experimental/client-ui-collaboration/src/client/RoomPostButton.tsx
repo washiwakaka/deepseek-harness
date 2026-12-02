@@ -80,7 +80,13 @@ export function RoomPostButton({
   const seenSelectedWorkspace = useRef<string | undefined>(undefined)
   const workspaceAnchor = useRef<HTMLButtonElement>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
-  useEffect(() => { setPickerOpen(false) }, [sessionId])
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setPickerOpen(false)
+    setError(null)
+    seenSelectedWorkspace.current = undefined
+  }, [sessionId])
   useEffect(() => {
     if (selectedWorkspaceId === undefined) {
       seenSelectedWorkspace.current = undefined
@@ -113,8 +119,6 @@ export function RoomPostButton({
     return () => { cancelled = true }
   }, [branchInfo, sessionId, remembered, listed])
   const onBranch = remembered || listed || queriedBranch
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -125,7 +129,7 @@ export function RoomPostButton({
   }, [thinking])
   const text = draft.trim()
   const busy = sending || phase !== 'plain'
-  const workspaceDisabled = busy || selectedHumanId === undefined
+  const workspaceDisabled = busy || selectedHumanId === undefined || (!canCreateWorkspace && workspaceItems.length === 0)
   const postDisabled = busy || text === '' || selectedHumanId === undefined
   const promptDisabled = busy || text === ''
   useEffect(() => {

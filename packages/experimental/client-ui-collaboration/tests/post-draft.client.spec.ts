@@ -12,6 +12,7 @@ import {
   publishFromChild,
   removeOccupant,
   sendWithRoom,
+  setBranchWorkspace,
   type CollaborationRemote,
 } from '../src/client/post-draft.ts'
 
@@ -199,5 +200,21 @@ describe('postRoomDraft', () => {
     await expect(postRoomDraft(api, sessionId, 'hello')).rejects.toBe(error)
     expect(isNoHumanPostError(error)).toBe(false)
     expect(isNoHumanPostError(new Error('no human occupant'))).toBe(false)
+  })
+
+  it('switches branch workspace and reports missing or refused Remote calls', async () => {
+    const unsupported = remote()
+    await expect(setBranchWorkspace(unsupported, sessionId, 'alice', 'ws-fe'))
+      .rejects.toMatchObject({ code: 'collaboration/failed' })
+    const moved = remote({
+      setBranchWorkspace: vi.fn(async () => ({ ok: true as const, value: { workspaceId: 'ws-fe', cwd: '/fe' } })),
+    })
+    await expect(setBranchWorkspace(moved, sessionId, 'alice', 'ws-fe'))
+      .resolves.toEqual({ workspaceId: 'ws-fe', cwd: '/fe' })
+    const refusedError = new RemoteError('collaboration/forbidden', 'denied', { actorId: 'bob' })
+    const refused = remote({
+      setBranchWorkspace: vi.fn(async () => ({ ok: false as const, error: refusedError })),
+    })
+    await expect(setBranchWorkspace(refused, sessionId, 'bob', 'ws-fe')).rejects.toBe(refusedError)
   })
 })

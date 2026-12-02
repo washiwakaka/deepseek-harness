@@ -76,11 +76,13 @@ function branchesForMessage(
     if (!visible) continue
     const baseTitle = row?.displayTitle || row?.title || rawId
     const recordedWsId = values?.collaboration?.childWorkspaces?.[id]
-    const targetWsId = recordedWsId
-      ?? (isRootRoom ? workspaces.items.find(item => item.sessionIds.includes(id))?.workspaceId : undefined)
-    const targetWs = targetWsId !== undefined && targetWsId !== baseWsId
-      ? workspaces.items.find(item => item.workspaceId === targetWsId)
+    const fallbackWsId = recordedWsId === undefined && isRootRoom
+      ? workspaces.items.find(item => item.sessionIds.includes(id))?.workspaceId
       : undefined
+    const effectiveWsId = recordedWsId ?? (fallbackWsId !== baseWsId ? fallbackWsId : undefined)
+    const targetWs = effectiveWsId === undefined
+      ? undefined
+      : workspaces.items.find(item => item.workspaceId === effectiveWsId)
     chips.push({
       sessionId: id,
       label: targetWs === undefined ? baseTitle : `${baseTitle} · ${targetWs.title}`,

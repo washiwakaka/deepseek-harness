@@ -121,6 +121,7 @@ export function RoomBadge({
   const [switching, setSwitching] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const workspaceAnchor = useRef<HTMLButtonElement>(null)
+  const switchSeqRef = useRef(0)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -128,7 +129,13 @@ export function RoomBadge({
   }, [])
   const mainSessionId = mainSession?.id
   const rememberedBranch = mainSessionId !== undefined && branchIds.includes(mainSessionId)
+  const canOpenWorkspacePicker = canCreateWorkspace || workspaceItems.length > 0
   useEffect(() => {
+    if (!canOpenWorkspacePicker) setPickerOpen(false)
+  }, [canOpenWorkspacePicker])
+  useEffect(() => {
+    switchSeqRef.current += 1
+    setSwitching(false)
     setError(null)
     setPickerOpen(false)
     setSwitchedWorkspace(null)
@@ -164,8 +171,11 @@ export function RoomBadge({
     ?? mainSession?.cwd
   const activeWorkspaceId = activeOverride?.workspaceId
     ?? liveBranchInfo?.workspaceId
-    ?? (activeCwd === undefined ? undefined : workspaceItems.find(item => item.path === activeCwd)?.workspaceId)
-    ?? (mainSessionId === undefined ? undefined : workspaceItems.find(item => item.sessionIds.includes(mainSessionId))?.workspaceId)
+    ?? (activeCwd !== undefined
+      ? workspaceItems.find(item => item.path === activeCwd)?.workspaceId
+      : mainSessionId === undefined
+        ? undefined
+        : workspaceItems.find(item => item.sessionIds.includes(mainSessionId))?.workspaceId)
   const humans = actors.filter(actor => actor.kind === 'human')
   const fallbackHumanId = humans[0]?.id
   const signed = humans.find(human => human.id === selectedHumanId)
@@ -184,16 +194,18 @@ export function RoomBadge({
     if (mainSessionId === undefined || setBranchWorkspace === undefined || nextWorkspaceId === '' || nextWorkspaceId === activeWorkspaceId) {
       return
     }
+    const seq = ++switchSeqRef.current
+    const targetSessionId = mainSessionId
     setSwitching(true)
     setError(null)
-    void setBranchWorkspace(mainSessionId, nextWorkspaceId).then((moved) => {
-      if (!alive.current) return
+    void setBranchWorkspace(targetSessionId, nextWorkspaceId).then((moved) => {
+      if (!alive.current || switchSeqRef.current !== seq) return
       setSwitching(false)
       if (moved !== undefined) {
-        setSwitchedWorkspace({ sessionId: mainSessionId, workspaceId: moved.workspaceId, cwd: moved.cwd })
+        setSwitchedWorkspace({ sessionId: targetSessionId, workspaceId: moved.workspaceId, cwd: moved.cwd })
       }
     }, (reason: unknown) => {
-      if (!alive.current) return
+      if (!alive.current || switchSeqRef.current !== seq) return
       setSwitching(false)
       const remote = remoteErrorOf(reason)
       setError(remote?.message ?? (reason instanceof Error ? reason.message : t('workspace.switchFailed')))
@@ -228,7 +240,7 @@ export function RoomBadge({
             aria-haspopup="menu"
             aria-expanded={pickerOpen}
             title={activeCwd}
-            disabled={switching}
+            disabled={switching || !canOpenWorkspacePicker}
             onClick={() => { setPickerOpen(open => !open) }}
           >
             <IconFolderCloseRegular size={13} />
