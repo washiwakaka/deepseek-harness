@@ -578,9 +578,14 @@ export type WorkspacePickerProps =
  * the Workspace created from a picked directory; the caller closes the menu
  * there. `onClose` fires on outside press, Escape, and before the directory
  * flow opens. Once the list is ready with no Workspaces, an open request
- * raises the directory flow directly and calls `onClose`.
+ * raises the directory flow directly and calls `onClose`. Pass
+ * `allowAdd: false` when the current account cannot pick directories or
+ * create Workspaces; the menu then lists only existing Workspaces.
  */
-export type WorkspacePickerInput = EmptyWorkspaceOwnerProps
+export type WorkspacePickerInput = EmptyWorkspaceOwnerProps & {
+  /** Whether the picker offers the directory flow when one is mounted. Defaults to true. */
+  readonly allowAdd?: boolean | undefined
+}
 
 /** Complete props of the `workspace.picker` Factory definition. */
 export type WorkspacePickerFactoryProps = FactoryComponentPropsOf<'workspace.picker'>

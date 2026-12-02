@@ -226,6 +226,8 @@ describe('collaboration-room browser plugin', () => {
         thinking: false,
         branchIds: [],
         localAccounts: false,
+        selectedWorkspaceId: undefined,
+        canCreateWorkspace: true,
       })
     })
     expect(rowInjected.hooks.actors.getSnapshot()).toEqual(injected.hooks.actors.getSnapshot())
@@ -619,6 +621,8 @@ describe('collaboration-room browser plugin', () => {
       thinking: false,
       branchIds: [],
       localAccounts: false,
+      selectedWorkspaceId: undefined,
+      canCreateWorkspace: true,
     })
     const post = ctx.slots.entries('conversation.input.right')
       .find(entry => entry.component === RoomPostButton)
@@ -687,6 +691,8 @@ describe('collaboration-room browser plugin', () => {
       thinking: false,
       branchIds: [],
       localAccounts: false,
+      selectedWorkspaceId: undefined,
+      canCreateWorkspace: true,
     })
     await fiber.dispose()
   })
@@ -752,6 +758,8 @@ describe('collaboration-room browser plugin', () => {
       thinking: false,
       branchIds: [],
       localAccounts: false,
+      selectedWorkspaceId: undefined,
+      canCreateWorkspace: true,
     })
   })
 
@@ -1259,5 +1267,81 @@ describe('collaboration-room browser plugin', () => {
     expect(moved).toEqual({ workspaceId: 'ws-be', cwd: '/repos/ws-be' })
     expect(b.setBranchWorkspaceRemote).toHaveBeenCalledWith('child-a', 'alice', 'ws-be')
     await b.dispose()
+  })
+
+  it('derives canCreateWorkspace from identitySession account capabilities and admin flags', async () => {
+    const ctx = new Context()
+    class Remote extends Service {
+      constructor() { super(ctx, 'remote') }
+      async $mount() { return async () => {} }
+    }
+    new Remote()
+    const listeners = new Set<() => void>()
+    let currentAccount: { id: string; admin?: boolean; seedAdmin?: boolean; capabilities?: readonly string[] } | undefined
+    const identitySession = {
+      getSnapshot: () => ({ current: currentAccount }),
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+    }
+    const pushIdentity = (next: typeof currentAccount) => {
+      currentAccount = next
+      for (const listener of listeners) listener()
+    }
+    ctx.provide('identitySession', identitySession)
+    ctx.provide('remote.collaboration', {
+      listActors: vi.fn(async () => ({
+        ok: true as const,
+        value: [{ id: 'alice', kind: 'human' as const, name: 'Alice' }],
+      })),
+      listMentionModels: vi.fn(async () => ({ ok: true as const, value: [] })),
+      postMessage: vi.fn(),
+      admitRoomContext: vi.fn(),
+    })
+    ctx.provide('uiConversation', { events: { register: () => () => {} } })
+    ctx.provide('locale', new LocaleRuntime(ctx))
+    ctx.provide('uiWorkspace', {
+      openSession: vi.fn(),
+      filterSessions: vi.fn(() => () => {}),
+      startSession: vi.fn(),
+      clearSession: vi.fn(),
+    })
+    ctx.provide('sessions', stubSessions())
+    ctx.provide('inputTriggers', { registerSource: () => () => {} })
+    await ctx.plugin(SlotRegistry)
+    ctx.slots.register({
+      name: 'root',
+      children: {
+        'conversation.header.leading': { kind: 'single', scope: 'root' },
+        'conversation.chat.node': { kind: 'keyed', scope: 'session' },
+        'conversation.input.right': { kind: 'list', scope: 'session' },
+        'conversation.composer.dock': { kind: 'list', scope: 'session' },
+        'conversation.chat.assistant-actions': { kind: 'list', scope: 'session' },
+      },
+    } as never, () => null)
+    const fiber = ctx.plugin({ inject: [...inject], apply: async (plugin: Context) => mountCollaborationUi(plugin, REMOTE) })
+    await fiber.await()
+    const badge = ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)
+    const injected = badge?.inject?.() as { hooks: { actors: { getSnapshot: () => { canCreateWorkspace?: boolean } } } }
+    // Unsigned account cannot create workspaces.
+    expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(false)
+    // Ordinary member without workspace capability cannot create workspaces.
+    pushIdentity({ id: 'alice', admin: false, seedAdmin: false, capabilities: [] })
+    expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(false)
+    // Member granted workspace capability can create workspaces.
+    pushIdentity({ id: 'alice', admin: false, seedAdmin: false, capabilities: ['workspace'] })
+    expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(true)
+    // Admin can create workspaces even without explicit workspace capability.
+    pushIdentity({ id: 'alice', admin: true, seedAdmin: false, capabilities: [] })
+    expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(true)
+    // Seed admin can create workspaces.
+    pushIdentity({ id: 'alice', admin: false, seedAdmin: true, capabilities: [] })
+    expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(true)
+    // Signing out immediately revokes workspace creation.
+    pushIdentity(undefined)
+    expect(injected.hooks.actors.getSnapshot().canCreateWorkspace).toBe(false)
+    await fiber.dispose()
   })
 })

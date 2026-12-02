@@ -51,6 +51,8 @@ export interface WorkspacePickFlowProps {
   onBusyChange?: (busy: boolean) => void
   /** Only offer the add action, hide existing workspaces. */
   addOnly?: boolean
+  /** Whether the add action is offered when a directory flow is mounted. Defaults to true. */
+  allowAdd?: boolean | undefined
   /** Menu opening direction relative to the anchor. */
   side?: 'bottom' | 'top' | 'right'
   /** Currently active workspace (trailing check in the picker list). */
@@ -73,6 +75,7 @@ export function WorkspacePickFlow({
   onPick,
   onClose,
   addOnly = false,
+  allowAdd = true,
   onBusyChange,
   side = 'bottom',
   selectedId,
@@ -95,11 +98,12 @@ export function WorkspacePickFlow({
   const flowBusy = flowOpen || pickingFolder
   useEffect(() => { onBusyChange?.(flowBusy) }, [flowBusy, onBusyChange])
 
-  // The occupied hole gates the picking affordance: with no composed flow the
-  // entry simply is not there (the seam's documented no-flow default). The
-  // framework-bound hook keeps occupancy live: flow plugins activate (and
+  // The occupied hole and caller permission gate the picking affordance: with
+  // no composed flow or with allowAdd=false, the entry simply is not there.
+  // The framework-bound hook keeps occupancy live: flow plugins activate (and
   // HMR-reload) independently of this menu's renders.
-  const flowAvailable = useDirectoryFlow(occupied => occupied)
+  const directoryFlowOccupied = useDirectoryFlow(occupied => occupied)
+  const flowAvailable = allowAdd && directoryFlowOccupied
   // An occupant that unloads mid-interaction leaves nobody to cancel: an
   // open flow over an empty hole withdraws so the menu actions come back.
   // flowOpen is a dependency because the flow can also OPEN over an already
@@ -267,11 +271,11 @@ export function WorkspacePickFlow({
  */
 type PickerSurfaceProps = Pick<
   WorkspacePickFlowProps,
-  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'useDirectoryFlow' | 'selectedId' | 'onPick' | 'onClose'
+  't' | 'open' | 'anchorRef' | 'useWorkspaces' | 'createWorkspace' | 'useDirectoryFlow' | 'allowAdd' | 'selectedId' | 'onPick' | 'onClose'
 >
 
 function surfaceFlow(
-  { t, open, anchorRef, useWorkspaces, createWorkspace, useDirectoryFlow, selectedId, onPick, onClose }: PickerSurfaceProps,
+  { t, open, anchorRef, useWorkspaces, createWorkspace, useDirectoryFlow, allowAdd, selectedId, onPick, onClose }: PickerSurfaceProps,
   renderDirectoryFlow: WorkspacePickFlowProps['renderDirectoryFlow'],
 ): ReactElement {
   return (
@@ -283,6 +287,7 @@ function surfaceFlow(
       createWorkspace={createWorkspace}
       useDirectoryFlow={useDirectoryFlow}
       renderDirectoryFlow={renderDirectoryFlow}
+      allowAdd={allowAdd}
       selectedId={selectedId}
       onPick={onPick}
       onClose={onClose}

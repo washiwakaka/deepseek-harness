@@ -30,6 +30,8 @@ export interface ActorRosterSnapshot {
   readonly branchIds: readonly string[]
   /** Target Workspace selected for branches opened from the current room; undefined follows the room. */
   readonly selectedWorkspaceId?: string | undefined
+  /** Whether the signed-in account may pick directories and register new Workspaces. */
+  readonly canCreateWorkspace?: boolean | undefined
 }
 
 /**
@@ -92,6 +94,7 @@ export class ActorRosterStore {
     thinking: false,
     branchIds: [],
     selectedWorkspaceId: undefined,
+    canCreateWorkspace: true,
   }
   private readonly listeners = new Set<() => void>()
 
@@ -204,6 +207,16 @@ export class ActorRosterStore {
     const next = workspaceId === undefined || workspaceId === '' ? undefined : workspaceId
     if (this.snapshot.selectedWorkspaceId === next) return
     this.snapshot = { ...this.snapshot, selectedWorkspaceId: next }
+    this.notify()
+  }
+
+  /**
+   * Record whether the active account may browse directories and create Workspaces.
+   * @param enabled - true when the picker may offer the directory flow.
+   */
+  setCanCreateWorkspace(enabled: boolean): void {
+    if (this.snapshot.canCreateWorkspace === enabled) return
+    this.snapshot = { ...this.snapshot, canCreateWorkspace: enabled }
     this.notify()
   }
 
