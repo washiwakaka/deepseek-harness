@@ -117,6 +117,8 @@ function registerIdentityUi(ctx: ClientContext): void {
           session.set({
             ...session.getSnapshot(),
             current: undefined,
+            accounts: [],
+            models: [],
           })
         },
         createLine: async (id, name) => {

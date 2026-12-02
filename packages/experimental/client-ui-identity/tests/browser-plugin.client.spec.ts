@@ -439,4 +439,52 @@ describe('identity browser plugin', () => {
     await expect(mountIdentityUi(ctx, REMOTE)).rejects.toThrow('locale')
     expect(unmount).toHaveBeenCalled()
   })
+
+  it('clears cached admin account list and model catalog on logout', async () => {
+    const ctx = new Context()
+    class Remote extends Service {
+      constructor() { super(ctx, 'remote') }
+      async $mount() { return async () => {} }
+    }
+    new Remote()
+    ctx.provide('remote.identity', {
+      status: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          current: { id: 'admin', name: 'Admin', admin: true, seedAdmin: false, activeLineId: null, memberships: [] },
+          methods: [{ id: 'password', kind: 'password' as const }],
+          lines: [],
+          accounts: [
+            { id: 'admin', name: 'Admin', admin: true, seedAdmin: false, activeLineId: null, memberships: [] },
+            { id: 'alice', name: 'Alice', admin: false, seedAdmin: false, activeLineId: null, memberships: [] },
+          ],
+        },
+      })),
+      listCatalogModels: vi.fn(async () => ({
+        ok: true as const,
+        value: [{ id: 'p/m', name: 'P · M' }],
+      })),
+      logout: vi.fn(async () => ({ ok: true as const, value: undefined })),
+    })
+    ctx.provide('locale', new LocaleRuntime(ctx))
+    await ctx.plugin(SlotRegistry).await()
+    ctx.slots.register({
+      name: 'root',
+      children: { 'sidebar.account': { kind: 'single', scope: 'root' } },
+    } as never, () => null)
+    const dispose = await mountIdentityUi(ctx, REMOTE)
+    const entry = ctx.slots.entries('sidebar.account')[0]!
+    const injected = entry.inject?.() as {
+      logout: () => Promise<void>
+      hooks: { identity: { getSnapshot: () => { current?: unknown; accounts: readonly unknown[]; models: readonly unknown[] } } }
+    }
+    await vi.waitFor(() => {
+      expect(injected.hooks.identity.getSnapshot().accounts).toHaveLength(2)
+    })
+    await injected.logout()
+    expect(injected.hooks.identity.getSnapshot().current).toBeUndefined()
+    expect(injected.hooks.identity.getSnapshot().accounts).toEqual([])
+    expect(injected.hooks.identity.getSnapshot().models).toEqual([])
+    await dispose()
+  })
 })

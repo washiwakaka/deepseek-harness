@@ -452,4 +452,22 @@ describe('local-identity session access policy', () => {
     expect(allows(withWorkspaces, ALICE, 'collaboration/setBranchWorkspace', { kind: 'session', id: ALICE_CHILD })).toBe(true)
     expect(allows(withWorkspaces, ADMIN, 'collaboration/setBranchWorkspace', { kind: 'session', id: ALICE_CHILD })).toBe(false)
   })
+
+  it('does not offer claim bindings for an emptied historical room', () => {
+    const emptied = SessionId('room-emptied')
+    const historicalPolicy = createLocalIdentityAccessPolicy({
+      accountForBrowserSession: id => ({
+        [ALICE.browserSessionId]: { id: 'alice', admin: false },
+        [ADMIN.browserSessionId]: { id: 'admin', admin: true },
+      }[id]),
+      listedSessions: () => [emptied],
+      occupancy: id => id === emptied
+        ? { occupants: [], children: {}, childOwners: {}, root: true, everOccupied: true }
+        : undefined,
+    })
+    expect(allows(historicalPolicy, ALICE, 'collaboration/claimRoom', { kind: 'session', id: emptied })).toBe(false)
+    expect(allows(historicalPolicy, ALICE, 'collaboration/postMessage', { kind: 'session', id: emptied })).toBe(false)
+    expect(allows(historicalPolicy, ADMIN, 'collaboration/claimRoom', { kind: 'session', id: emptied })).toBe(false)
+    expect(allows(historicalPolicy, ADMIN, 'session/follow', { kind: 'session', id: emptied })).toBe(true)
+  })
 })

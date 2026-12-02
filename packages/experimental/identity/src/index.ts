@@ -177,14 +177,22 @@ export class IdentityService extends Service {
   }
 
   protected async [Service.init](): Promise<void> {
+    let initialLoad: Promise<void> | undefined
     this.ctx.inject(['credentials'], () => {
-      void this.reloadAccounts()
-        .then(() => this.provisionSeedAccounts())
-        .catch((error: unknown) => {
-          // Seed provisioning failure must not crash the Host.
-          console.error('[identity] seed account provisioning failed:', error)
-        })
+      const task = this.syncCredentialsStore()
+      initialLoad ??= task
     })
+    if (initialLoad !== undefined) await initialLoad
+  }
+
+  private async syncCredentialsStore(): Promise<void> {
+    try {
+      await this.reloadAccounts()
+      await this.provisionSeedAccounts()
+    } catch (error: unknown) {
+      // Seed provisioning failure must not crash the Host.
+      console.error('[identity] seed account provisioning failed:', error)
+    }
   }
 
   /**

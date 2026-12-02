@@ -101,14 +101,19 @@ export interface CollaborationProjectionState {
   readonly childOwners: Readonly<Record<string, ActorId>>
   readonly childWorkspaces: Readonly<Record<string, WorkspaceId>>
   readonly messageBranches: Readonly<Record<string, readonly SessionId[]>>
+  /** Inherited event prefix length excluded from this Session's own collaboration state. */
+  readonly inheritedEventCount: number
+  /** True once this Session has ever recorded an occupant, preventing re-claim after emptying. */
+  readonly everOccupied: boolean
   readonly failure?: string
 }
 
 /**
  * Construct empty room state.
+ * @param inheritedEventCount - inherited prefix length for seeded branches; `0` for root rooms.
  * @returns empty collaboration state.
  */
-export function emptyCollaborationState(): CollaborationProjectionState {
+export function emptyCollaborationState(inheritedEventCount = 0): CollaborationProjectionState {
   return {
     messages: [],
     children: {},
@@ -117,6 +122,8 @@ export function emptyCollaborationState(): CollaborationProjectionState {
     childOwners: {},
     childWorkspaces: {},
     messageBranches: {},
+    inheritedEventCount,
+    everOccupied: false,
   }
 }
 
@@ -133,6 +140,8 @@ const collaborationStateSchema = z.object({
   childOwners: z.record(z.string(), actorIdSchema).default({}),
   childWorkspaces: z.record(z.string(), workspaceIdSchema).default({}),
   messageBranches: z.record(z.string(), z.array(sessionIdSchema)).default({}),
+  inheritedEventCount: nonNegativeSafeInteger.default(0),
+  everOccupied: z.boolean().default(false),
   failure: z.string().optional(),
 }).strict() as z.ZodType<CollaborationProjectionState>
 
@@ -186,6 +195,19 @@ function applyProjectionEvent(
 ): CollaborationProjectionState {
   if (state.failure !== undefined) return state
   if (!isCollaborationEvent(event)) return state
+  // Seeded branches inherit ancestor messages so sub-branches opened from
+  // inside the branch receive the full conversation transcript, while parent
+  // occupancy, child maps, watermarks, and branch links stay local to the
+  // Session that recorded them.
+  if (event.seq < state.inheritedEventCount) {
+    if (event.type !== 'collaboration/message') return state
+    try {
+      return appendMessage(state, event, false)
+    } catch (error: unknown) {
+      /* v8 ignore next -- the owned transition throws Error instances. */
+      return { ...state, failure: error instanceof Error ? error.message : String(error) }
+    }
+  }
   try {
     return applyCurrentEvent(state, event)
   } catch (error: unknown) {
@@ -198,8 +220,34 @@ function withOccupant(
   state: CollaborationProjectionState,
   actorId: ActorId,
 ): CollaborationProjectionState {
-  if (state.occupants.includes(actorId)) return state
-  return { ...state, occupants: [...state.occupants, actorId] }
+  if (state.occupants.includes(actorId)) {
+    return state.everOccupied ? state : { ...state, everOccupied: true }
+  }
+  return { ...state, occupants: [...state.occupants, actorId], everOccupied: true }
+}
+
+function appendMessage(
+  state: CollaborationProjectionState,
+  event: SessionEvent<'collaboration/message'>,
+  recordOccupant: boolean,
+): CollaborationProjectionState {
+  const data = parsePersisted(event.type, collaborationMessageEventSchema, event.data)
+  if (state.messages.some(message => message.id === data.id)) {
+    throw new Error(`collaboration message "${data.id}" was posted twice`)
+  }
+  const message: CollaborationMessage = {
+    id: data.id,
+    seq: event.seq,
+    actorId: data.actorId,
+    kind: data.kind,
+    name: data.name,
+    text: data.text,
+    mentions: data.mentions,
+    ...data.branchSessionId === undefined ? {} : { branchSessionId: data.branchSessionId },
+    ...data.assistantSeq === undefined ? {} : { assistantSeq: data.assistantSeq },
+  }
+  const next = { ...state, messages: [...state.messages, message] }
+  return recordOccupant && data.kind === 'human' ? withOccupant(next, data.actorId) : next
 }
 
 function applyCurrentEvent(
@@ -207,33 +255,22 @@ function applyCurrentEvent(
   event: CollaborationSessionEvent,
 ): CollaborationProjectionState {
   switch (event.type) {
-    case 'collaboration/message': {
-      const data = parsePersisted(event.type, collaborationMessageEventSchema, event.data)
-      if (state.messages.some(message => message.id === data.id)) {
-        throw new Error(`collaboration message "${data.id}" was posted twice`)
-      }
-      const message: CollaborationMessage = {
-        id: data.id,
-        seq: event.seq,
-        actorId: data.actorId,
-        kind: data.kind,
-        name: data.name,
-        text: data.text,
-        mentions: data.mentions,
-        ...data.branchSessionId === undefined ? {} : { branchSessionId: data.branchSessionId },
-        ...data.assistantSeq === undefined ? {} : { assistantSeq: data.assistantSeq },
-      }
-      const next = { ...state, messages: [...state.messages, message] }
-      return data.kind === 'human' ? withOccupant(next, data.actorId) : next
-    }
+    case 'collaboration/message':
+      return appendMessage(state, event, true)
     case 'collaboration/occupant': {
       const data = parsePersisted(event.type, occupantEventSchema, event.data)
       return withOccupant(state, data.actorId)
     }
     case 'collaboration/occupant-removed': {
       const data = parsePersisted(event.type, occupantEventSchema, event.data)
-      if (!state.occupants.includes(data.actorId)) return state
-      return { ...state, occupants: state.occupants.filter(id => id !== data.actorId) }
+      if (!state.occupants.includes(data.actorId)) {
+        return state.everOccupied ? state : { ...state, everOccupied: true }
+      }
+      return {
+        ...state,
+        occupants: state.occupants.filter(id => id !== data.actorId),
+        everOccupied: true,
+      }
     }
     case 'collaboration/branch-opened': {
       const data = parsePersisted(event.type, branchOpenedEventSchema, event.data)
@@ -300,9 +337,9 @@ export function collaborationProjectionView(state: CollaborationProjectionState)
 /** Room projection selected by the projected Session identity. */
 export const collaborationProjectionDefinition = {
   key: 'collaboration',
-  stateVersion: 4,
+  stateVersion: 5,
   stateSchema: collaborationStateSchema,
-  init: (_header, _inheritedEventCount) => emptyCollaborationState(),
+  init: (_header, inheritedEventCount) => emptyCollaborationState(Number(inheritedEventCount)),
   apply: applyProjectionEvent,
   wire: { viewSchema: collaborationViewSchema, view: collaborationProjectionView },
 } satisfies ProjectionDefinition<'collaboration', CollaborationProjectionState>

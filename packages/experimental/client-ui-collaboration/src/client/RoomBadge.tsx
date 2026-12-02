@@ -183,7 +183,7 @@ export function RoomBadge({
   const memberNames = room?.occupants.map(id => occupantName(snapshot, id)) ?? []
   const isCreator = room !== undefined && room.occupants[0] === selectedHumanId
   const isOccupant = room !== undefined && selectedHumanId !== undefined && room.occupants.includes(selectedHumanId)
-  const canLeave = isOccupant && (!isCreator || room.occupants.length === 1)
+  const canLeave = isOccupant && !isCreator
   const run = (action: () => Promise<void>): void => {
     setError(null)
     void action().then(() => {}, (reason: unknown) => {

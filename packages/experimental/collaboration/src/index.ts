@@ -541,15 +541,22 @@ export class CollaborationService extends Service {
     const titles = this.ctx.get('sessionTitle')
     if (titles === undefined) return
     try {
-      const creatorId = this.journal.state(session).occupants[0]
-      if (creatorId === undefined) return
-      const creatorName = this.actorName(creatorId)
-      if (creatorName === undefined) return
-      titles.initialize(session, sessionDefaultTitle(creatorName))
-      titles.replaceDefault(session, roomDefaultTitle(creatorName))
+      this.applyRoomDefaultTitle(titles, session)
     } catch (_titleFailed) {
       // The room action already committed; a failed title must not refuse it.
     }
+  }
+
+  private applyRoomDefaultTitle(
+    titles: NonNullable<Context['sessionTitle']>,
+    session: Session,
+  ): void {
+    const creatorId = this.journal.state(session).occupants[0]
+    if (creatorId === undefined) return
+    const creatorName = this.actorName(creatorId)
+    if (creatorName === undefined) return
+    titles.initialize(session, sessionDefaultTitle(creatorName))
+    titles.replaceDefault(session, roomDefaultTitle(creatorName))
   }
 
   /**
@@ -809,8 +816,8 @@ export class CollaborationService extends Service {
   }
 
   /**
-   * Remove the calling human from this room. The creator may not leave
-   * while other occupants remain; they remove the others first.
+   * Remove the calling human from this room. The room creator owns the room
+   * and cannot leave it; archive or delete the Session instead.
    * @param session - live room Session.
    * @param actorId - human leaving the room.
    */
@@ -824,9 +831,9 @@ export class CollaborationService extends Service {
           'COLLAB_ACCESS_DENIED',
         )
       }
-      if (state.occupants[0] === author.id && state.occupants.length > 1) {
+      if (state.occupants[0] === author.id) {
         throw new CollaborationError(
-          'the room creator cannot leave while other occupants remain',
+          'the room creator cannot leave their own room',
           'COLLAB_INVALID_ARGUMENT',
         )
       }
@@ -1022,7 +1029,8 @@ export class CollaborationService extends Service {
    * @param human - candidate occupant.
    */
   private assertCanAccess(session: Session, human: ResolvedHumanActor): void {
-    const occupants = this.journal.state(session).occupants
+    const state = this.journal.state(session)
+    const occupants = state.occupants
     // A Session with a parent (a mention branch, a subagent child, …) belongs
     // to another conversation and must never be claimed or posted to as a
     // room, even though its projection folds the inherited room occupants.
@@ -1032,7 +1040,15 @@ export class CollaborationService extends Service {
         'COLLAB_ACCESS_DENIED',
       )
     }
-    if (occupants.length === 0) return
+    if (occupants.length === 0) {
+      if (state.everOccupied || state.messages.length > 0) {
+        throw new CollaborationError(
+          `session "${session.id}" was previously occupied and cannot be re-claimed`,
+          'COLLAB_ACCESS_DENIED',
+        )
+      }
+      return
+    }
     if (occupants.includes(human.id)) return
     throw new CollaborationError(
       `actor "${human.id}" is not an occupant of this room`,
@@ -1089,12 +1105,18 @@ export class CollaborationService extends Service {
     readonly occupants: readonly string[]
     readonly children: Readonly<Record<string, string>>
     readonly childOwners: Readonly<Record<string, string>>
+    readonly messages?: readonly unknown[]
+    readonly everOccupied?: boolean
   }, header: { readonly parentSession?: SessionId; readonly isSeeded?: boolean }): void {
+    const everOccupied = room.everOccupied === true
+      || room.occupants.length > 0
+      || (room.messages?.length ?? 0) > 0
     this.occupancyCache.set(sessionId, {
       occupants: [...room.occupants],
       children: { ...room.children },
       childOwners: { ...room.childOwners },
       root: header.parentSession === undefined && header.isSeeded !== true,
+      ...(everOccupied ? { everOccupied: true } : {}),
     })
   }
 

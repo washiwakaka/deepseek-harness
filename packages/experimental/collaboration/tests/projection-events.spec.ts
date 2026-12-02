@@ -277,4 +277,65 @@ describe('collaboration projection events', () => {
     expect(childOf(state, ActorId('bob'), ActorId('model-a'))).toBeUndefined()
     expect(watermarkOf(state, ActorId('bob'), ActorId('model-a'), fe)).toBe(SessionSeq(1))
   })
+
+  it('keeps inherited messages for sub-branch context while ignoring inherited occupancy and branch maps', () => {
+    let state = collaborationProjectionDefinition.init({
+      version: SESSION_FORMAT_VERSION,
+      id: SessionId('branch-b'),
+      createdAt: 0,
+      isSeeded: true,
+    }, SessionLogOffset(5))
+    const inherited = [
+      event('collaboration/occupant', { version: 1, actorId: ActorId('alice') }, SessionSeq(0)),
+      event('collaboration/message', {
+        version: 1,
+        id: CollaborationMessageId('m-room'),
+        actorId: ActorId('alice'),
+        kind: 'human',
+        name: 'Alice',
+        text: 'room context',
+        mentions: [ActorId('model-a')],
+      }, SessionSeq(1)),
+      event('collaboration/branch-opened', {
+        version: 1,
+        actorId: ActorId('model-a'),
+        ownerId: ActorId('alice'),
+        childSessionId: SessionId('room-child-a'),
+        baseSeq: SessionSeq(1),
+      }, SessionSeq(2)),
+      event('collaboration/actor-invoked', {
+        version: 1,
+        actorId: ActorId('model-a'),
+        ownerId: ActorId('alice'),
+        childSessionId: SessionId('room-child-a'),
+        throughSeq: SessionSeq(1),
+      }, SessionSeq(3)),
+      event('collaboration/occupant-removed', { version: 1, actorId: ActorId('alice') }, SessionSeq(4)),
+    ]
+    for (const next of inherited) state = collaborationProjectionDefinition.apply(state, next as never)
+    expect(state.failure).toBeUndefined()
+    expect(state.messages.map(m => m.text)).toEqual(['room context'])
+    expect(state.occupants).toEqual([])
+    expect(state.everOccupied).toBe(false)
+    expect(state.children).toEqual({})
+    expect(state.watermarks).toEqual({})
+    expect(state.childOwners).toEqual({})
+    expect(state.messageBranches).toEqual({})
+    // Inherited duplicate message still triggers a clean projection failure.
+    const dup = collaborationProjectionDefinition.apply(state, inherited[1] as never)
+    expect(dup.failure).toMatch(/posted twice/)
+  })
+
+  it('marks everOccupied permanently after occupants leave', () => {
+    const state = project([
+      event('collaboration/occupant', { version: 1, actorId: ActorId('alice') }, SessionSeq(0)),
+      event('collaboration/occupant-removed', { version: 1, actorId: ActorId('alice') }, SessionSeq(1)),
+    ])
+    expect(state.occupants).toEqual([])
+    expect(state.everOccupied).toBe(true)
+    const removedUnknown = project([
+      event('collaboration/occupant-removed', { version: 1, actorId: ActorId('ghost') }, SessionSeq(0)),
+    ])
+    expect(removedUnknown.everOccupied).toBe(true)
+  })
 })

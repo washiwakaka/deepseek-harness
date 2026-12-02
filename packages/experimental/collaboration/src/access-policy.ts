@@ -23,6 +23,11 @@ export interface RoomOccupancy {
    * the pre-header behavior for hand-built facts.
    */
   readonly root?: boolean
+  /**
+   * True once this Session has ever had occupants or room messages, so an
+   * emptied historical room is never opened back up for strangers to claim.
+   */
+  readonly everOccupied?: boolean
 }
 
 /** Account fields the policy reads from `ctx.identity`. */
@@ -623,7 +628,9 @@ function isCreator(actor: ActorId, room: RoomOccupancy): boolean {
 }
 
 function isUnclaimed(room: RoomOccupancy): boolean {
-  return room.occupants.length === 0 && Object.keys(room.children).length === 0
+  return room.occupants.length === 0
+    && Object.keys(room.children).length === 0
+    && room.everOccupied !== true
 }
 
 function ownedChildren(actor: ActorId, room: RoomOccupancy): readonly string[] {

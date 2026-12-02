@@ -25,6 +25,7 @@ import { RoomThinkingView, type RoomThinkingInjected } from './RoomThinkingView.
 import { collaborationMessageDefinition } from './message-definition.ts'
 import { collaborationThinkingDefinition } from './thinking-definition.ts'
 import { collaborationMentionSource, roomMentionIds } from './mention-source.ts'
+import { isOwnedBranch } from './visibility.ts'
 import {
   branchInfoOf,
   leaveRoom,
@@ -84,7 +85,6 @@ function registerCollaborationUi(ctx: ClientContext): void {
   // invoke sub-branches via collaboration/postBranchMessage, so @-mentioned
   // models and humans are never silently dropped.
   ctx.effect(() => ctx.on('conversation/before-send', async (request) => {
-    if (request.attachmentCount > 0) return undefined
     const snapshot = actors.getSnapshot()
     const humanId = snapshot.selectedHumanId
     if (humanId === undefined) return undefined
@@ -93,6 +93,9 @@ function registerCollaborationUi(ctx: ClientContext): void {
       ...snapshot.mentionModels.map(model => model.id),
     ])
     if (mentions.length === 0) return undefined
+    if (request.attachmentCount > 0) {
+      return { kind: 'error' as const, text: ctx.locale.bind(NS)('send.attachmentsNotSupported') }
+    }
     const text = request.draft.trim()
     if (text === '') return undefined
     const modelMentions = mentions.filter(id => snapshot.mentionModels.some(model => model.id === id))
@@ -147,24 +150,8 @@ function registerCollaborationUi(ctx: ClientContext): void {
   )
   ctx.effect(() => {
     let cancelled = false
-    let listedHuman: string | undefined
+    let listedKey: string | undefined
     let generation = 0
-    const loadMentions = (humanId: string | undefined) => {
-      if (humanId === undefined || humanId === listedHuman) return
-      listedHuman = humanId
-      const token = ++generation
-      void ctx.remote.collaboration.listMentionModels(humanId).then((result) => {
-        if (cancelled || token !== generation) return
-        if (!result.ok) {
-          listedHuman = undefined
-          return
-        }
-        actors.setMentionModels(result.value)
-      }, () => {
-        if (cancelled || token !== generation) return
-        listedHuman = undefined
-      })
-    }
     const identity = ctx.get('identitySession') as {
       getSnapshot(): {
         current?: {
@@ -172,10 +159,40 @@ function registerCollaborationUi(ctx: ClientContext): void {
           admin?: boolean
           seedAdmin?: boolean
           capabilities?: readonly string[]
+          activeLineId?: string | null
+          memberships?: readonly { readonly lineId: string; readonly modelIds: readonly string[] }[]
         }
       }
       subscribe(listener: () => void): () => void
     } | undefined
+    const mentionScopeKey = (humanId: string): string => {
+      const current = identity?.getSnapshot().current
+      if (current === undefined || current.id !== humanId) return humanId
+      const activeLine = current.activeLineId ?? ''
+      const models = current.memberships?.find(row => row.lineId === activeLine)?.modelIds ?? []
+      return `${humanId}\x1f${activeLine}\x1f${models.join(',')}`
+    }
+    const loadMentions = (humanId: string | undefined, force = false) => {
+      if (humanId === undefined) {
+        listedKey = undefined
+        return
+      }
+      const scopeKey = mentionScopeKey(humanId)
+      if (!force && scopeKey === listedKey) return
+      listedKey = scopeKey
+      const token = ++generation
+      void ctx.remote.collaboration.listMentionModels(humanId).then((result) => {
+        if (cancelled || token !== generation) return
+        if (!result.ok) {
+          listedKey = undefined
+          return
+        }
+        actors.setMentionModels(result.value)
+      }, () => {
+        if (cancelled || token !== generation) return
+        listedKey = undefined
+      })
+    }
     const applyIdentity = (): void => {
       actors.setLocalAccounts(identity !== undefined)
       const current = identity?.getSnapshot().current
@@ -208,13 +225,22 @@ function registerCollaborationUi(ctx: ClientContext): void {
     })
     const unsubIdentity = identity?.subscribe(() => {
       applyIdentity()
+      loadMentions(actors.getSnapshot().selectedHumanId)
       void ctx.remote.collaboration.listActors().then((result) => {
         if (cancelled || !result.ok) return
         actors.set(result.value)
         applyIdentity()
+        loadMentions(actors.getSnapshot().selectedHumanId)
       }, () => {
         if (cancelled) return
       })
+    })
+    const remoteEvents = ctx.remote as { $on?: (event: string, listener: () => void) => () => void }
+    const unsubModels = remoteEvents.$on?.('llm/models-updated', () => {
+      loadMentions(actors.getSnapshot().selectedHumanId, true)
+    })
+    const unsubAdapters = remoteEvents.$on?.('llm/adapters-updated', () => {
+      loadMentions(actors.getSnapshot().selectedHumanId, true)
     })
     const lastByHuman = new Map<string, SessionId>()
     let selectedHuman: string | undefined
@@ -222,12 +248,19 @@ function registerCollaborationUi(ctx: ClientContext): void {
     const syncAccess = () => {
       const humanId = actors.getSnapshot().selectedHumanId
       const catalog = ctx.sessions.list.getSnapshot()
-      const switched = selectedHuman !== undefined && humanId !== selectedHuman
+      const loggedOut = selectedHuman !== undefined && humanId === undefined
+      const switched = selectedHuman !== undefined && humanId !== undefined && humanId !== selectedHuman
       selectedHuman = humanId
       const current = Object.values(catalog.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)
       if (current?.id !== activeMainSession) {
         activeMainSession = current?.id
         actors.selectWorkspace(undefined)
+      }
+      if (loggedOut) {
+        listedKey = undefined
+        lastByHuman.clear()
+        if (current !== undefined) ctx.uiWorkspace.clearSession()
+        return
       }
       if (humanId === undefined) return
       if (switched) {
@@ -248,6 +281,8 @@ function registerCollaborationUi(ctx: ClientContext): void {
       cancelled = true
       unsubscribe()
       unsubIdentity?.()
+      unsubModels?.()
+      unsubAdapters?.()
       unsubActorsAccess()
       unsubList()
     }
@@ -315,7 +350,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
       name: 'conversation.chat.node',
       key: 'collaboration-thinking',
       locale: NS,
-      inject: (): RoomThinkingInjected => ({ hooks: { actors } }),
+      inject: (): RoomThinkingInjected => ({ hooks: { actors, sessions: ctx.sessions.list } }),
     }, RoomThinkingView),
   )
   ctx.slots.inject(
@@ -346,7 +381,13 @@ function registerCollaborationUi(ctx: ClientContext): void {
         },
         branchInfo: async (targetSessionId) => {
           const info = await branchInfoOf(ctx.remote.collaboration, targetSessionId as SessionId)
-          return info !== undefined
+          if (info === undefined) return { branch: false, owned: false }
+          const snapshot = actors.getSnapshot()
+          const owned = info.ownerId === undefined
+            ? isOwnedBranch(snapshot.selectedHumanId, ctx.sessions.list.getSnapshot(), targetSessionId)
+              || snapshot.branchIds.includes(targetSessionId)
+            : info.ownerId === snapshot.selectedHumanId
+          return { branch: true, owned }
         },
         post: async (text, mentions = []) => {
           const snapshot = actors.getSnapshot()
@@ -406,8 +447,13 @@ function registerCollaborationUi(ctx: ClientContext): void {
         },
         branchInfo: async (targetSessionId, targetMessageId) => {
           const info = await branchInfoOf(ctx.remote.collaboration, targetSessionId as SessionId)
-          if (info === undefined) return { branch: false, ownReply: false }
-          return { branch: true, ownReply: info.replyIds.includes(targetMessageId) }
+          if (info === undefined) return { branch: false, ownReply: false, owned: false }
+          const snapshot = actors.getSnapshot()
+          const owned = info.ownerId === undefined
+            ? isOwnedBranch(snapshot.selectedHumanId, ctx.sessions.list.getSnapshot(), targetSessionId)
+              || snapshot.branchIds.includes(targetSessionId)
+            : info.ownerId === snapshot.selectedHumanId
+          return { branch: true, ownReply: info.replyIds.includes(targetMessageId), owned }
         },
         hooks: { actors, sessions: ctx.sessions.list },
       }),

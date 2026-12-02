@@ -9,11 +9,13 @@ import type {} from '@deepseek-ai/dsh-experimental-collaboration/types'
 export interface CollaborationThinkingChatData {
   readonly actorId: string
   readonly running: boolean
+  readonly childSessionId?: string
+  readonly ownerId?: string
 }
 
 declare module '@deepseek-ai/dsh-client-ui-chat/client' {
   interface ChatNodeDataMap {
-    /** In-flight mention child until that AI posts a room line. */
+    /** In-flight mention child until that branch finishes or publishes a room line. */
     'collaboration-thinking': CollaborationThinkingChatData
   }
 }
@@ -22,24 +24,26 @@ interface CollaborationThinkingState extends CollaborationThinkingChatData {
   readonly seq: number
 }
 
-function thinkId(actorId: string): string {
-  return `think:${actorId}`
+function thinkId(key: string): string {
+  return `think:${key}`
 }
 
 /**
  * Show a room thinking row from the moment an AI occupant is invoked until
- * that AI's published room line arrives. The branch work itself stays off
- * the room; this row only reports that a branch is working for the room.
+ * that branch finishes running or publishes a room line. Each invoked branch
+ * gets its own id so concurrent or multi-owner mentions never collide.
  */
 export const collaborationThinkingDefinition: ConversationNodeDefinition<CollaborationThinkingState> = {
   kind: 'collaboration-thinking',
   target: 'chat',
   match: (event) => {
     if (event.type === 'collaboration/actor-invoked') {
-      return { id: thinkId(String(event.data.actorId)), role: 'start' }
+      const childId = event.data.childSessionId
+      return { id: thinkId(String(childId ?? event.data.actorId)), role: 'start' }
     }
     if (event.type === 'collaboration/message' && event.data.kind === 'ai') {
-      return { id: thinkId(String(event.data.actorId)), role: 'update' }
+      const key = event.data.branchSessionId ?? event.data.actorId
+      return { id: thinkId(String(key)), role: 'update' }
     }
     return null
   },
@@ -51,6 +55,12 @@ export const collaborationThinkingDefinition: ConversationNodeDefinition<Collabo
       seq: match.event.seq,
       actorId: String(match.event.data.actorId),
       running: true,
+      ...match.event.data.childSessionId === undefined
+        ? {}
+        : { childSessionId: String(match.event.data.childSessionId) },
+      ...match.event.data.ownerId === undefined
+        ? {}
+        : { ownerId: String(match.event.data.ownerId) },
     }
   },
   update: (context, match) => {
@@ -59,6 +69,12 @@ export const collaborationThinkingDefinition: ConversationNodeDefinition<Collabo
         seq: match.event.seq,
         actorId: String(match.event.data.actorId),
         running: true,
+        ...match.event.data.childSessionId === undefined
+          ? {}
+          : { childSessionId: String(match.event.data.childSessionId) },
+        ...match.event.data.ownerId === undefined
+          ? {}
+          : { ownerId: String(match.event.data.ownerId) },
       }
     }
     if (match.event.type === 'collaboration/message' && match.event.data.kind === 'ai') {
@@ -79,6 +95,12 @@ export const collaborationThinkingDefinition: ConversationNodeDefinition<Collabo
       data: {
         actorId: context.state.actorId,
         running: true,
+        ...context.state.childSessionId === undefined
+          ? {}
+          : { childSessionId: context.state.childSessionId },
+        ...context.state.ownerId === undefined
+          ? {}
+          : { ownerId: context.state.ownerId },
       },
     }
   },

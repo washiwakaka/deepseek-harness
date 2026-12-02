@@ -18,13 +18,16 @@ import css from './RoomPostButton.module.css'
 const EMPTY_WORKSPACES: CollaborationWorkspaceSnapshot = { items: [] }
 const emptyWorkspacesHook = <T,>(select: (snapshot: CollaborationWorkspaceSnapshot) => T): T => select(EMPTY_WORKSPACES)
 
+/** Branch status returned to the composer action bar. */
+export type RoomPostBranchInfo = boolean | { readonly branch: boolean; readonly owned: boolean }
+
 /** Injected post of the current Session's trimmed composer draft as the selected test human. */
 export interface RoomPostInjected {
   sessionId: string
   post: (text: string, mentions: readonly string[]) => Promise<string | undefined>
   promptWithRoom: (text: string, mentions: readonly string[]) => Promise<string | undefined>
   publish: () => Promise<void>
-  branchInfo: (sessionId: string) => Promise<boolean>
+  branchInfo: (sessionId: string) => Promise<RoomPostBranchInfo>
   selectWorkspace?: (workspaceId: string | undefined) => void
   thinking: (value: boolean) => void
   hooks: {
@@ -108,17 +111,28 @@ export function RoomPostButton({
   const remembered = useActors(snapshot => snapshot.branchIds?.includes(sessionId) === true)
   const listed = useSessions(list => isOwnedBranch(selectedHumanId, list, sessionId))
   const nested = useSessions(list => isNestedBranch(list, sessionId))
-  const [queriedBranch, setQueriedBranch] = useState(false)
+  const readOnlyRoom = useSessions((list) => {
+    if (selectedHumanId === undefined) return false
+    const values = list.projectionsBySession[sessionId as keyof typeof list.projectionsBySession]?.values as
+      | { readonly collaboration?: { readonly occupants?: readonly string[] } }
+      | undefined
+    const occupants = values?.collaboration?.occupants
+    return occupants !== undefined && occupants.length > 0 && !occupants.includes(selectedHumanId)
+  })
+  const [queriedBranch, setQueriedBranch] = useState<{ branch: boolean; owned: boolean }>({ branch: false, owned: false })
   useEffect(() => {
-    setQueriedBranch(false)
+    setQueriedBranch({ branch: false, owned: false })
     if (remembered || listed) return
     let cancelled = false
-    void branchInfo(sessionId).then((isBranch) => {
-      if (!cancelled && isBranch) setQueriedBranch(true)
+    void branchInfo(sessionId).then((result) => {
+      if (cancelled) return
+      const normalized = typeof result === 'boolean' ? { branch: result, owned: result } : result
+      if (normalized.branch) setQueriedBranch(normalized)
     }, () => {})
     return () => { cancelled = true }
-  }, [branchInfo, sessionId, remembered, listed])
-  const onBranch = remembered || listed || queriedBranch
+  }, [branchInfo, sessionId, remembered, listed, selectedHumanId])
+  const onBranch = remembered || listed || queriedBranch.owned
+  const onForeignBranch = queriedBranch.branch && !onBranch
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -129,12 +143,13 @@ export function RoomPostButton({
   }, [thinking])
   const text = draft.trim()
   const busy = sending || phase !== 'plain'
-  const workspaceDisabled = busy || selectedHumanId === undefined || (!canCreateWorkspace && workspaceItems.length === 0)
-  const postDisabled = busy || text === '' || selectedHumanId === undefined
-  const promptDisabled = busy || text === ''
+  const workspaceDisabled = busy || selectedHumanId === undefined || readOnlyRoom || (!canCreateWorkspace && workspaceItems.length === 0)
+  const postDisabled = busy || text === '' || selectedHumanId === undefined || readOnlyRoom
+  const promptDisabled = busy || text === '' || selectedHumanId === undefined || readOnlyRoom
   useEffect(() => {
     if (workspaceDisabled) setPickerOpen(false)
   }, [workspaceDisabled])
+  if (onForeignBranch) return null
 
   const finish = (action: () => Promise<string | void>): void => {
     setSending(true)
