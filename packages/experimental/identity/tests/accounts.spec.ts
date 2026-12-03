@@ -430,4 +430,260 @@ describe('local identity accounts', () => {
     })
     credentials.readRecord = original
   })
+
+  it('supports self-service password change, admin password reset, and preserves seed password changes across restarts', async () => {
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    const store = new MemoryCredentials(ctx1)
+    await ctx1.plugin(IdentityService, {
+      admins: ['super'],
+      seedAccounts: [{ id: 'super', password: 'InitPassword1', name: 'Super', role: 'admin' }],
+    })
+    await ctx1.identity.loginPassword('super', 'InitPassword1')
+    await expect(ctx1.identity.changePassword('wrong-pass', 'NewPassword1')).rejects.toMatchObject({
+      code: 'IDENTITY_BAD_CREDENTIALS',
+    })
+    await expect(ctx1.identity.changePassword('InitPassword1', 'short')).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await ctx1.identity.changePassword('InitPassword1', 'SuperNewPass2')
+    ctx1.identity.logout()
+    await expect(ctx1.identity.loginPassword('super', 'InitPassword1')).rejects.toMatchObject({
+      code: 'IDENTITY_BAD_CREDENTIALS',
+    })
+    await expect(ctx1.identity.loginPassword('super', 'SuperNewPass2')).resolves.toMatchObject({ id: 'super' })
+
+    // Restarting against the same credentials store with seedAccounts must not overwrite the changed password.
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    ctx2.provide('credentials', store)
+    await ctx2.plugin(IdentityService, {
+      admins: ['super'],
+      seedAccounts: [{ id: 'super', password: 'InitPassword1', name: 'Super', role: 'admin' }],
+    })
+    await expect(ctx2.identity.loginPassword('super', 'InitPassword1')).rejects.toMatchObject({
+      code: 'IDENTITY_BAD_CREDENTIALS',
+    })
+    await ctx2.identity.loginPassword('super', 'SuperNewPass2')
+
+    // Admin password reset hierarchy: super resets admin and member; plain admin resets member only.
+    await ctx2.identity.registerPassword('roomadmin', 'AdminPass1', 'Room Admin')
+    await ctx2.identity.registerPassword('bob', 'BobPass123', 'Bob')
+    await ctx2.identity.setAccountAdmin('roomadmin', true)
+    await expect(ctx2.identity.resetPassword('super', 'AnotherPass1')).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await expect(ctx2.identity.resetPassword('bob', 'short')).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await expect(ctx2.identity.resetPassword('ghost', 'ValidPass1')).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    const invalidated: unknown[] = []
+    ctx2.provide('remoteAccess', {
+      invalidate: (principal?: unknown) => { invalidated.push(principal) },
+    } as never)
+    const bobPeer1 = caller(ctx2, 'peer-bob-1')
+    const bobPeer2 = caller(ctx2, 'peer-bob-2')
+    await bobPeer1.identity.loginPassword('bob', 'BobPass123')
+    await bobPeer2.identity.loginPassword('bob', 'BobPass123')
+    await ctx2.identity.resetPassword('roomadmin', 'AdminPass2')
+    await ctx2.identity.resetPassword('bob', 'BobPass456')
+    // Resetting Bob's password revokes all active browser sessions for Bob.
+    expect(ctx2.identity.accountForBrowserSession('peer-bob-1')).toBeUndefined()
+    expect(ctx2.identity.accountForBrowserSession('peer-bob-2')).toBeUndefined()
+    expect(invalidated).toContainEqual({ kind: 'local-identity', browserSessionId: 'peer-bob-1' })
+    expect(invalidated).toContainEqual({ kind: 'local-identity', browserSessionId: 'peer-bob-2' })
+
+    // Changing own password keeps the caller session active and revokes other browser sessions.
+    await bobPeer1.identity.loginPassword('bob', 'BobPass456')
+    await bobPeer2.identity.loginPassword('bob', 'BobPass456')
+    invalidated.length = 0
+    await bobPeer1.identity.changePassword('BobPass456', 'BobSelf789')
+    expect(ctx2.identity.accountForBrowserSession('peer-bob-1')?.id).toBe('bob')
+    expect(ctx2.identity.accountForBrowserSession('peer-bob-2')).toBeUndefined()
+    expect(invalidated).toEqual([{ kind: 'local-identity', browserSessionId: 'peer-bob-2' }])
+
+    // Plain admin can reset member but not another admin or seedAdmin, and cannot demote another admin to bypass the guard.
+    await ctx2.identity.registerPassword('admin2', 'AdminTwo1', 'Admin 2')
+    await ctx2.identity.setAccountAdmin('admin2', true)
+    await ctx2.identity.loginPassword('roomadmin', 'AdminPass2')
+    await expect(ctx2.identity.setAccountAdmin('admin2', false)).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+    await expect(ctx2.identity.resetPassword('super', 'Override123')).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+    await expect(ctx2.identity.resetPassword('admin2', 'Override123')).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+    await ctx2.identity.resetPassword('bob', 'BobPass789')
+
+    // Ordinary member cannot reset anyone's password.
+    await ctx2.identity.loginPassword('bob', 'BobPass789')
+    await expect(ctx2.identity.resetPassword('roomadmin', 'Override123')).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+  })
+
+  it('waits for late credentials hydration before accepting loginPassword on seed accounts', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(IdentityService, {
+      admins: ['super'],
+      seedAccounts: [
+        { id: 'super', password: 'SuperPass123', name: 'Super', role: 'admin' },
+        { id: 'ops', password: 'OpsPass1234', name: 'Ops', role: 'member' },
+      ],
+    })
+    new MemoryCredentials(ctx)
+    // Wait a tick for inject(['credentials']) to start hydration, then call loginPassword concurrently.
+    await Promise.resolve()
+    const signed = await ctx.identity.loginPassword('super', 'SuperPass123')
+    expect(signed.id).toBe('super')
+    expect(ctx.identity.listAccounts().map(account => account.id)).toEqual(['super', 'ops'])
+  })
+
+  it('rejects invalid seedAccounts config and clears processAccount when disabled or changed from another peer', async () => {
+    const badId = new Context()
+    contexts.push(badId)
+    expect(() => new IdentityService(badId, {
+      seedAccounts: [{ id: 'Bad', password: 'ValidPassword1', name: 'Bad' }],
+    })).toThrow(IdentityError)
+    const badPass = new Context()
+    contexts.push(badPass)
+    expect(() => new IdentityService(badPass, {
+      seedAccounts: [{ id: 'ops', password: 'short', name: 'Ops' }],
+    })).toThrow(IdentityError)
+    const badName = new Context()
+    contexts.push(badName)
+    expect(() => new IdentityService(badName, {
+      seedAccounts: [{ id: 'ops', password: 'ValidPassword1', name: '   ' }],
+    })).toThrow(IdentityError)
+
+    const ctx = await setup({ admins: ['super'] })
+    await ctx.identity.registerPassword('super', 'SuperPass1', 'Super')
+    await ctx.identity.registerPassword('bob', 'BobPass123', 'Bob')
+    const superPeer = caller(ctx, 'peer-super')
+    const bobPeer = caller(ctx, 'peer-bob')
+    await superPeer.identity.loginPassword('super', 'SuperPass1')
+    await bobPeer.identity.loginPassword('bob', 'BobPass123')
+    await ctx.identity.loginPassword('bob', 'BobPass123')
+    expect(ctx.identity.currentAccount()?.id).toBe('bob')
+    // Changing password from bobPeer revokes Host processAccount for bob too.
+    await bobPeer.identity.changePassword('BobPass123', 'BobPass456')
+    expect(ctx.identity.currentAccount()).toBeUndefined()
+    // Disabling bob from superPeer also clears Host processAccount for bob.
+    await ctx.identity.loginPassword('bob', 'BobPass456')
+    expect(ctx.identity.currentAccount()?.id).toBe('bob')
+    await superPeer.identity.setAccountDisabled('bob', true)
+    expect(ctx.identity.currentAccount()).toBeUndefined()
+  })
+
+  it('disables and re-enables accounts, immediately revoking active browser sessions and blocking login', async () => {
+    const ctx = await setup({ admins: ['super'] })
+    const invalidated: unknown[] = []
+    ctx.provide('remoteAccess', {
+      invalidate: (principal?: unknown) => { invalidated.push(principal) },
+    } as never)
+    await ctx.identity.registerPassword('super', 'SuperPass1', 'Super')
+    await ctx.identity.registerPassword('roomadmin', 'AdminPass1', 'Room Admin')
+    await ctx.identity.registerPassword('bob', 'BobPass123', 'Bob')
+    const superPeer = caller(ctx, 'peer-super')
+    const bobPeer = caller(ctx, 'peer-bob')
+    const adminPeer = caller(ctx, 'peer-admin')
+    await superPeer.identity.loginPassword('super', 'SuperPass1')
+    await superPeer.identity.setAccountAdmin('roomadmin', true)
+    await bobPeer.identity.loginPassword('bob', 'BobPass123')
+    await adminPeer.identity.loginPassword('roomadmin', 'AdminPass1')
+    expect(ctx.identity.accountForBrowserSession('peer-bob')?.id).toBe('bob')
+
+    // Validation and role hierarchy guards.
+    await expect(bobPeer.identity.setAccountDisabled('roomadmin', true)).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+    await expect(superPeer.identity.setAccountDisabled('super', true)).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await expect(adminPeer.identity.setAccountDisabled('super', true)).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await expect(superPeer.identity.setAccountDisabled('ghost', true)).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await superPeer.identity.registerPassword('admin2', 'AdminTwo1', 'Admin 2')
+    await superPeer.identity.setAccountAdmin('admin2', true)
+    await expect(adminPeer.identity.setAccountDisabled('admin2', true)).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+
+    // Disabling Bob immediately drops Bob's browser session and blocks re-login.
+    invalidated.length = 0
+    const disabled = await adminPeer.identity.setAccountDisabled('bob', true)
+    expect(disabled.disabled).toBe(true)
+    expect(ctx.identity.accountForBrowserSession('peer-bob')).toBeUndefined()
+    expect(bobPeer.identity.currentAccount()).toBeUndefined()
+    expect(invalidated).toContainEqual({ kind: 'local-identity', browserSessionId: 'peer-bob' })
+    await expect(bobPeer.identity.loginPassword('bob', 'BobPass123')).rejects.toMatchObject({
+      code: 'IDENTITY_ACCOUNT_DISABLED',
+    })
+
+    // Re-enabling Bob restores login.
+    const enabled = await superPeer.identity.setAccountDisabled('bob', false)
+    expect(enabled.disabled).toBeUndefined()
+    await expect(bobPeer.identity.loginPassword('bob', 'BobPass123')).resolves.toMatchObject({ id: 'bob' })
+  })
+
+  it('renames and deletes business lines, cleaning memberships without resurrecting seed lines', async () => {
+    const ctx = await setup({
+      admins: ['alice'],
+      lines: [
+        { id: 'core', name: 'Core' },
+        { id: 'guest', name: 'Guest' },
+      ],
+    })
+    await ctx.identity.registerPassword('alice', 'AlicePass1', 'Alice')
+    await ctx.identity.registerPassword('bob', 'BobPass123', 'Bob')
+    await ctx.identity.loginPassword('bob', 'BobPass123')
+    await ctx.identity.joinLine('core')
+    await ctx.identity.joinLine('guest')
+    await expect(ctx.identity.renameLine('core', 'Renamed')).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+    await expect(ctx.identity.deleteLine('core')).rejects.toMatchObject({
+      code: 'IDENTITY_UNAUTHORIZED',
+    })
+
+    await ctx.identity.loginPassword('alice', 'AlicePass1')
+    await expect(ctx.identity.renameLine('core', '   ')).rejects.toMatchObject({
+      code: 'IDENTITY_INVALID_ARGUMENT',
+    })
+    await expect(ctx.identity.renameLine('missing', 'Name')).rejects.toMatchObject({
+      code: 'IDENTITY_UNKNOWN_LINE',
+    })
+    await expect(ctx.identity.renameLine('core', 'Platform Core')).resolves.toEqual({
+      id: 'core',
+      name: 'Platform Core',
+    })
+    expect(ctx.identity.listLines()).toEqual([
+      { id: 'core', name: 'Platform Core' },
+      { id: 'guest', name: 'Guest' },
+    ])
+
+    // Deleting core removes it from Bob's memberships and advances Bob's activeLineId to guest.
+    await ctx.identity.deleteLine('core')
+    expect(ctx.identity.listLines()).toEqual([{ id: 'guest', name: 'Guest' }])
+    expect(ctx.identity.listAccounts().find(a => a.id === 'bob')).toMatchObject({
+      activeLineId: 'guest',
+      memberships: [{ lineId: 'guest', modelIds: [] }],
+    })
+
+    // Deleting the last remaining line keeps lines empty instead of resurrecting seedLines.
+    await ctx.identity.deleteLine('guest')
+    expect(ctx.identity.listLines()).toEqual([])
+    expect(ctx.identity.listAccounts().find(a => a.id === 'bob')?.activeLineId).toBeUndefined()
+    await expect(ctx.identity.deleteLine('guest')).rejects.toMatchObject({
+      code: 'IDENTITY_UNKNOWN_LINE',
+    })
+  })
 })

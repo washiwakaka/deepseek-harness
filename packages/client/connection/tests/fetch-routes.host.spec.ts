@@ -200,4 +200,43 @@ describe('Connection exact Fetch local-identity ACL', () => {
     await dispose()
     await fiber.dispose()
   })
+
+  it('allows plugin detail images when remoteAccess grants the corresponding read action', async () => {
+    const ctx = new Context()
+    const fiber = ctx.plugin((pluginCtx) => {
+      new ConnectionAuthentication(pluginCtx); new HostConnectionService(pluginCtx, [])
+    })
+    await fiber.await()
+    const connection = ctx.get('connection') as HostConnectionService
+    const granted = new Set<string>(['pluginManager/readBundleDetail'])
+    ctx.provide('remoteAccess', {
+      decide: ({ action }: { action: string }) => ({
+        kind: granted.has(action) ? 'allow' : 'deny',
+        reason: 'fixture',
+      }),
+    })
+    const disposeManager = connection.fetch.register({
+      path: '/api/plugin-manager/detail-file',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async () => new Response('img-manager'),
+    })
+    const disposeMarket = connection.fetch.register({
+      path: '/api/plugin-market/detail-file',
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: async () => new Response('img-market'),
+    })
+    const local = connection.createPeer({
+      principal: { kind: 'local-identity', browserSessionId: 'peer-2' as PeerId },
+    })
+    const shared = connection.createSharedFetchHandler('/api')
+    expect((await shared.fetch(new Request('http://host/api/plugin-manager/detail-file?bundle=a&document=README.md&path=x.png'), local)).status).toBe(200)
+    expect((await shared.fetch(new Request('http://host/api/plugin-market/detail-file?document=d&path=x.png'), local)).status).toBe(403)
+    granted.add('pluginMarket/readEntryDetail')
+    expect((await shared.fetch(new Request('http://host/api/plugin-market/detail-file?document=d&path=x.png'), local)).status).toBe(200)
+    await disposeManager()
+    await disposeMarket()
+    await fiber.dispose()
+  })
 })

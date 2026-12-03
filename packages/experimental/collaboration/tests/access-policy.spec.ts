@@ -307,11 +307,31 @@ describe('local-identity session access policy', () => {
       'session/create',
       'terminal/create',
     ]))
+    expect(actionsOf(policy, ALICE, 'global')).toEqual(expect.arrayContaining([
+      'pluginInventory/list',
+      'pluginEvents/follow',
+      'pluginRegistryProbe/fastest',
+      'pluginManager/listBundles',
+      'pluginManager/installBundle',
+      'pluginManager/removeBundle',
+      'pluginManager/setBundleEnabled',
+      'pluginManager/setPluginEnabled',
+      'pluginManager/updateBundle',
+      'pluginMarket/search',
+      'pluginMarket/listIndexes',
+      'settings/describe',
+      'settings/update',
+      'settings/mutate',
+      'settings/replace',
+    ]))
     expect(actionsOf(policy, ALICE, 'global')).not.toEqual(expect.arrayContaining([
       'identity/createLine',
       'identity/listAccounts',
       'identity/setAccountCapabilities',
       'dynamicCordisRunner/inventory',
+      'pluginMarket/setIndexes',
+      'settings/openSettingsDocument',
+      'credentials/describe',
       'session/follow',
       'session/prompt',
     ]))
@@ -321,10 +341,13 @@ describe('local-identity session access policy', () => {
       'identity/setAccountAdmin',
       'workspace/create',
       'directoryPicker/pick',
+      'pluginManager/installBundle',
     ]))
     expect(actionsOf(policy, ADMIN, 'global')).not.toEqual(expect.arrayContaining([
       'identity/setAccountCapabilities',
-      'settings/describe',
+      'pluginMarket/setIndexes',
+      'settings/openSettingsDocument',
+      'credentials/describe',
       'dynamicCordisRunner/inventory',
       'workspaceFiles/list',
     ]))
@@ -335,15 +358,14 @@ describe('local-identity session access policy', () => {
     expect(actionsOf(policy, SEED, 'global')).toEqual(expect.arrayContaining([
       'identity/setAccountCapabilities',
       'settings/describe',
+      'settings/openSettingsDocument',
       'credentials/describe',
       'dynamicCordisRunner/inventory',
       'pluginInventory/list',
       'pluginManager/setBundleEnabled',
       'pluginManager/setPluginEnabled',
+      'pluginMarket/setIndexes',
       'workspace/create',
-    ]))
-    expect(actionsOf(policy, ADMIN, 'global')).not.toEqual(expect.arrayContaining([
-      'pluginInventory/list',
     ]))
     expect(allows(policy, ALICE, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
     expect(allows(policy, ADMIN, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
@@ -469,5 +491,19 @@ describe('local-identity session access policy', () => {
     expect(allows(historicalPolicy, ALICE, 'collaboration/postMessage', { kind: 'session', id: emptied })).toBe(false)
     expect(allows(historicalPolicy, ADMIN, 'collaboration/claimRoom', { kind: 'session', id: emptied })).toBe(false)
     expect(allows(historicalPolicy, ADMIN, 'session/follow', { kind: 'session', id: emptied })).toBe(true)
+  })
+
+  it('grants self-service password change to signed users and account/line lifecycle controls only to admins', () => {
+    expect(actionsOf(policy, ALICE, 'global')).toContain('identity/changePassword')
+    expect(actionsOf(policy, UNSIGNED, 'global')).not.toContain('identity/changePassword')
+    for (const action of [
+      'identity/resetPassword',
+      'identity/setAccountDisabled',
+      'identity/renameLine',
+      'identity/deleteLine',
+    ] as const) {
+      expect(actionsOf(policy, ALICE, 'global')).not.toContain(action)
+      expect(actionsOf(policy, ADMIN, 'global')).toContain(action)
+    }
   })
 })

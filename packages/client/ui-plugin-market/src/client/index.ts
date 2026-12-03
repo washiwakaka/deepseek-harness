@@ -6,6 +6,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: the ctx.remote Context merge, the forwarded events, and the `plugins.tab` slot declaration.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
@@ -39,6 +40,17 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-plugin-market: dictionaries')
   const controller = new DiscoverController(ctx, () => document.baseURI)
   ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-market: controller')
+  ctx.inject(['remoteAccess'], (accessCtx) => {
+    controller.setCanManageSources(false)
+    accessCtx.effect(() => accessCtx.remoteAccess.whenAccess('pluginMarket/setIndexes', () => {
+      controller.setCanManageSources(true)
+      return () => { controller.setCanManageSources(false) }
+    }), 'ui-plugin-market: source-management access')
+    accessCtx.effect(() => accessCtx.remoteAccess.whenAccess('pluginMarket/listIndexes', () => {
+      controller.sourcesChanged()
+      return () => { controller.reset() }
+    }), 'ui-plugin-market: discover access')
+  })
   ctx.effect(() => {
     const disposers = [
       ctx.remote.$on('plugin-market/changed', () => { controller.sourcesChanged() }),

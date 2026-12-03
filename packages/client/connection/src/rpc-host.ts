@@ -3,7 +3,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerId, PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionInteractions } from './connect-protocol.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -157,9 +157,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
         if (route?.methods.has(request.method) === true) {
           // Exact routes bypass Gateway access checks, so the owner reaches them directly.
           // A local-identity caller reaches only the Session its `session/page` grant names.
-          // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
           if (peer.principal.kind === 'owner') return route.fetch(request)
-          // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
           if (peer.principal.kind !== 'local-identity' || !this.allowsExactFetch(request, peer)) {
             return Promise.resolve(new Response('forbidden', { status: 403 }))
           }
@@ -176,18 +174,34 @@ export class HostConnectionService extends Service implements HostConnectionHand
   }
 
   /**
-   * Whether a local-identity exact Fetch may read this URL's `sessionId`.
+   * Whether a local-identity exact Fetch may read the requested Host route.
    * @param request - exact-route Fetch.
    * @param peer - admitted local-identity caller.
    */
   private allowsExactFetch(request: Request, peer: PeerScope): boolean {
     const access = this.owner.get('remoteAccess')
-    const sessionId = new URL(request.url).searchParams.get('sessionId')
-    if (access === undefined || sessionId === null || sessionId.length === 0) return false
+    if (access === undefined) return false
+    const url = new URL(request.url)
+    if (url.pathname === '/api/plugin-manager/detail-file') {
+      return access.decide({
+        principal: peer.principal,
+        action: 'pluginManager/readBundleDetail',
+        resources: [{ kind: 'global' }],
+      }).kind === 'allow'
+    }
+    if (url.pathname === '/api/plugin-market/detail-file') {
+      return access.decide({
+        principal: peer.principal,
+        action: 'pluginMarket/readEntryDetail',
+        resources: [{ kind: 'global' }],
+      }).kind === 'allow'
+    }
+    const sessionId = url.searchParams.get('sessionId')
+    if (sessionId === null || sessionId.length === 0) return false
     return access.decide({
       principal: peer.principal,
       action: 'session/page',
-      resources: [{ kind: 'session', id: SessionId(sessionId) }],
+      resources: [{ kind: 'session', id: brandString<SessionId>(sessionId) }],
     }).kind === 'allow'
   }
 

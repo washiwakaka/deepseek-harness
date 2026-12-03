@@ -16,7 +16,9 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { occupancyOf } from '@deepseek-ai/dsh-experimental-identity'
 import type { RemoteAccessAction } from '@deepseek-ai/dsh-api-remote-access'
-import type {} from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-api-settings-controller'
+import type { PluginCallerIdentity } from '@deepseek-ai/dsh-plugin-manager'
+import type { RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { createLocalIdentityAccessPolicy, type RoomOccupancy } from './access-policy.ts'
 import {
   humanMayUseProvider,
@@ -311,6 +313,34 @@ export class CollaborationService extends Service {
         listedWorkspaces: () => (this.ctx.get('workspaceRegistry')?.list() ?? []).map(workspace => workspace.id),
       }))
     })
+    const resolvePluginCaller = (invocation: RemoteInvocation | undefined): PluginCallerIdentity | undefined => {
+      const peer = invocation?.peer
+      if (peer === undefined || peer.principal.kind === 'owner') return undefined
+      if (peer.principal.kind !== 'local-identity') return { ownerId: '', fullControl: false }
+      const account = this.ctx.get('identity')?.accountForBrowserSession(peer.principal.browserSessionId)
+      if (account === undefined) return { ownerId: '', fullControl: false }
+      return { ownerId: account.id, fullControl: account.seedAdmin === true }
+    }
+    this.ctx.inject(['pluginManager'], (ctx) => {
+      ctx.effect(
+        () => ctx.pluginManager.registerOwnershipResolver(resolvePluginCaller),
+        'collaboration: plugin ownership resolver',
+      )
+    })
+    this.ctx.inject(['settingsController'], (ctx) => {
+      ctx.effect(() => ctx.settingsController.registerAccessScope((invocation) => {
+        const caller = resolvePluginCaller(invocation)
+        if (caller === undefined || caller.fullControl) return undefined
+        return {
+          allowDocument: false,
+          canAccessNamespace: (ns) => {
+            if (caller.ownerId.length === 0) return false
+            const manager = this.ctx.get('pluginManager')
+            return manager !== undefined && manager.ownedRowIds(caller.ownerId).has(ns)
+          },
+        }
+      }), 'collaboration: settings access scope')
+    })
     this.ctx.effect(() => async () => {
       const handles = [...this.childHandles.values()]
       this.childHandles.clear()
@@ -323,7 +353,13 @@ export class CollaborationService extends Service {
    * @returns identity humans, then Config occupants.
    */
   listActors(): readonly ResolvedActor[] {
-    return [...this.identityHumans(), ...this.roster]
+    const identity = this.ctx.get('identity')
+    if (identity === undefined) return [...this.roster]
+    const identityIds = new Set<string>(identity.listAccounts().map(account => account.id))
+    return [
+      ...this.identityHumans(),
+      ...this.roster.filter(actor => !identityIds.has(actor.id)),
+    ]
   }
 
   /**
@@ -584,8 +620,8 @@ export class CollaborationService extends Service {
     try {
       return this.requireActor(actorId).name
     } catch (_unknownActor) {
-      // Naming degrades to ownerless text; resolution failure is not actionable here.
-      return undefined
+      // Disabled accounts stay off active rosters while keeping their display name for history.
+      return this.ctx.get('identity')?.listAccounts().find(account => ActorId(account.id) === actorId)?.name
     }
   }
 
@@ -986,22 +1022,33 @@ export class CollaborationService extends Service {
   private identityHumans(): readonly ResolvedHumanActor[] {
     const identity = this.ctx.get('identity')
     if (identity === undefined) return []
-    return identity.listAccounts().map((account) => {
-      const occupancy = occupancyOf(account)
-      return {
-        id: ActorId(account.id),
-        kind: 'human',
-        name: account.name,
-        group: occupancy.group,
-        providers: occupancy.providers,
-        models: occupancy.models,
-      }
-    })
+    return identity.listAccounts()
+      .filter(account => account.disabled !== true)
+      .map((account) => {
+        const occupancy = occupancyOf(account)
+        return {
+          id: ActorId(account.id),
+          kind: 'human',
+          name: account.name,
+          group: occupancy.group,
+          providers: occupancy.providers,
+          models: occupancy.models,
+        }
+      })
+  }
+
+  private isDisabledIdentityAccount(actorId: ActorId): boolean {
+    return this.ctx.get('identity')?.listAccounts().some(
+      account => account.disabled === true && ActorId(account.id) === actorId,
+    ) === true
   }
 
   private requireActor(actorId: ActorId): ResolvedActor {
     const fromIdentity = this.identityHumans().find(human => human.id === actorId)
     if (fromIdentity !== undefined) return fromIdentity
+    if (this.isDisabledIdentityAccount(actorId)) {
+      throw new CollaborationError(`unknown actor "${actorId}"`, 'COLLAB_UNKNOWN_ACTOR')
+    }
     const actor = this.actorsById.get(actorId)
     if (actor === undefined) {
       throw new CollaborationError(`unknown actor "${actorId}"`, 'COLLAB_UNKNOWN_ACTOR')
@@ -1204,6 +1251,9 @@ export class CollaborationService extends Service {
       if (fromIdentity !== undefined) {
         humans.push(fromIdentity)
         continue
+      }
+      if (this.isDisabledIdentityAccount(id)) {
+        throw new CollaborationError(`unknown actor "${id}"`, 'COLLAB_UNKNOWN_ACTOR')
       }
       const configured = this.actorsById.get(id)
       if (configured !== undefined) {

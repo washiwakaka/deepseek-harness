@@ -143,3 +143,35 @@
   gap: 8px;
   padding-top: 4px;
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.inlineForm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.inlineForm > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.badgeDisabled {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-danger);
+}
+
+.notice {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}

@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-host-authentication-token'
 import {
   hashLocalPassword,
+  hasStoredLines,
   isLocalPassword,
   isLocalUsername,
   LOCAL_USERS_KEY,
@@ -55,6 +56,7 @@ function viewOf(user: StoredLocalUser, seedAdmins: readonly string[]): IdentityA
     name: user.name,
     admin: accountIsAdmin(user, seedAdmins),
     seedAdmin: seedAdmins.includes(user.id),
+    ...(user.disabled === true ? { disabled: true } : {}),
     ...(user.capabilities === undefined || user.capabilities.length === 0
       ? {}
       : { capabilities: [...user.capabilities] }),
@@ -101,6 +103,7 @@ export class IdentityService extends Service {
   /** Host-only calls share this account; Remote calls bind `sessions` instead. */
   private processAccount: IdentityAccountView | undefined
   private readonly sessions = new Map<string, string>()
+  private hydration: Promise<void> | undefined
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'identity')
@@ -177,12 +180,30 @@ export class IdentityService extends Service {
   }
 
   protected async [Service.init](): Promise<void> {
-    let initialLoad: Promise<void> | undefined
+    let hydrated = false
+    if (this.ctx.get('credentials') !== undefined) {
+      hydrated = true
+      await this.startHydration()
+    }
     this.ctx.inject(['credentials'], () => {
-      const task = this.syncCredentialsStore()
-      initialLoad ??= task
+      if (hydrated) {
+        hydrated = false
+        return
+      }
+      void this.startHydration()
     })
-    if (initialLoad !== undefined) await initialLoad
+  }
+
+  private startHydration(): Promise<void> {
+    const task = this.syncCredentialsStore()
+    this.hydration = task
+    return task.finally(() => {
+      if (this.hydration === task) this.hydration = undefined
+    })
+  }
+
+  private async ensureHydrated(): Promise<void> {
+    if (this.hydration !== undefined) await this.hydration
   }
 
   private async syncCredentialsStore(): Promise<void> {
@@ -196,47 +217,37 @@ export class IdentityService extends Service {
   }
 
   /**
-   * Ensure every Config seed account exists and matches the profile.
-   * Missing accounts are created; existing ones are updated to reflect the
-   * current config password, name, and role. Seed accounts are config-defined,
-   * not user-managed, so profile edits take effect on the next startup.
+   * Ensure every Config seed account exists in the store.
+   * Missing accounts are created with their initial Config password, name, and
+   * role; existing accounts keep their stored password hash and state so
+   * password changes survive restarts.
    */
   private async provisionSeedAccounts(): Promise<void> {
-    if (this.seedAccounts.length === 0) return
-    for (const account of this.seedAccounts) {
-      const hashed = await hashLocalPassword(account.password)
-      await this.mutateStore((users, lines) => {
-        const existingIndex = users.findIndex(user => user.id === account.id)
-        if (existingIndex >= 0) {
-          return {
-            lines,
-            users: users.map((user, i) => {
-              if (i !== existingIndex) return user
-              return {
-                ...user,
-                name: account.name,
-                salt: hashed.salt,
-                hash: hashed.hash,
-                n: hashed.n,
-                role: account.role ?? 'member',
-              }
-            }),
-          }
-        }
-        return {
-          lines,
-          users: [...users, {
-            id: account.id,
-            name: account.name,
-            salt: hashed.salt,
-            hash: hashed.hash,
-            n: hashed.n,
-            role: account.role ?? 'member',
-            memberships: [] as { lineId: string; modelIds: string[] }[],
-          }],
-        }
-      })
-    }
+    const missing = this.seedAccounts.filter(account => !this.accounts.has(account.id))
+    if (missing.length === 0) return
+    const prepared = await Promise.all(missing.map(async account => ({
+      account,
+      hashed: await hashLocalPassword(account.password),
+    })))
+    await this.writeStore((users, lines) => {
+      const existing = new Set(users.map(user => user.id))
+      const additions: StoredLocalUser[] = []
+      for (const { account, hashed } of prepared) {
+        if (existing.has(account.id)) continue
+        existing.add(account.id)
+        additions.push({
+          id: account.id,
+          name: account.name,
+          salt: hashed.salt,
+          hash: hashed.hash,
+          n: hashed.n,
+          role: this.seedAdmins.includes(account.id) ? 'admin' : (account.role ?? 'member'),
+          memberships: [],
+        })
+      }
+      if (additions.length === 0) return { lines, users }
+      return { lines, users: [...users, ...additions] }
+    })
   }
 
   /**
@@ -311,7 +322,9 @@ export class IdentityService extends Service {
    */
   currentAccount(): IdentityAccountView | undefined {
     const id = this.boundAccountId()
-    return id === undefined ? undefined : this.accounts.get(id)
+    if (id === undefined) return undefined
+    const account = this.accounts.get(id)
+    return account?.disabled === true ? undefined : account
   }
 
   /**
@@ -321,7 +334,9 @@ export class IdentityService extends Service {
    */
   accountForBrowserSession(browserSessionId: string): IdentityAccountView | undefined {
     const id = this.sessions.get(browserSessionId)
-    return id === undefined ? undefined : this.accounts.get(id)
+    if (id === undefined) return undefined
+    const account = this.accounts.get(id)
+    return account?.disabled === true ? undefined : account
   }
 
   /**
@@ -337,6 +352,7 @@ export class IdentityService extends Service {
     name: string,
   ): Promise<IdentityAccountView> {
     this.assertMethod('password', 'password')
+    await this.ensureHydrated()
     if (!isLocalUsername(username)) {
       throw new IdentityError('username must be 2–32 lowercase letters, digits, or hyphens', 'IDENTITY_INVALID_ARGUMENT')
     }
@@ -379,12 +395,16 @@ export class IdentityService extends Service {
    */
   async loginPassword(username: string, password: string): Promise<IdentityAccountView> {
     this.assertMethod('password', 'password')
+    await this.ensureHydrated()
     const peerId = this.callerPeerId()
     const record = await this.credentials().readRecord(LOCAL_USERS_KEY)
     const users = parseStoredUsers(record)
     const user = users.find(row => row.id === username)
     if (user === undefined || !(await verifyLocalPassword(password, user))) {
       throw new IdentityError('username or password is wrong', 'IDENTITY_BAD_CREDENTIALS')
+    }
+    if (user.disabled === true) {
+      throw new IdentityError(`account "${username}" is disabled`, 'IDENTITY_ACCOUNT_DISABLED')
     }
     const account = viewOf(user, this.seedAdmins)
     this.accounts.set(account.id, account)
@@ -423,6 +443,9 @@ export class IdentityService extends Service {
       }
       if (!admin && this.seedAdmins.includes(username)) {
         throw new IdentityError(`Config admin "${username}" cannot be demoted`, 'IDENTITY_INVALID_ARGUMENT')
+      }
+      if (!admin && accountIsAdmin(target, this.seedAdmins) && !signed.seedAdmin) {
+        throw new IdentityError('only a Config admin may demote another admin', 'IDENTITY_UNAUTHORIZED')
       }
       return {
         lines,
@@ -474,6 +497,174 @@ export class IdentityService extends Service {
     })
     this.refreshAccessForAccount(username)
     return this.loadedAccount(username)
+  }
+
+  /**
+   * Change the signed-in account's own password after verifying the current one.
+   * @param currentPassword - existing password for verification.
+   * @param newPassword - replacement secret, 8–128 characters.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    this.assertMethod('password', 'password')
+    const signed = this.requireSigned()
+    if (!isLocalPassword(newPassword)) {
+      throw new IdentityError('password must be 8–128 characters', 'IDENTITY_INVALID_ARGUMENT')
+    }
+    const record = await this.credentials().readRecord(LOCAL_USERS_KEY)
+    const existing = parseStoredUsers(record).find(row => row.id === signed.id)
+    if (existing === undefined || !(await verifyLocalPassword(currentPassword, existing))) {
+      throw new IdentityError('current password is wrong', 'IDENTITY_BAD_CREDENTIALS')
+    }
+    const hashed = await hashLocalPassword(newPassword)
+    await this.mutateStore((users, lines) => ({
+      lines,
+      users: users.map(user => (
+        user.id === signed.id
+          ? { ...user, salt: hashed.salt, hash: hashed.hash, n: hashed.n }
+          : user
+      )),
+    }))
+    this.revokeOtherSessionsForAccount(signed.id, this.callerPeerId())
+  }
+
+  /**
+   * Reset another account's password. Requires admin; only a Config `seedAdmin`
+   * may reset another admin, and `seedAdmin` accounts must use {@link changePassword}.
+   * Revokes every active session bound to the target account.
+   * @param username - registered target account id, not the signed-in admin.
+   * @param newPassword - replacement secret, 8–128 characters.
+   * @returns the updated account.
+   */
+  async resetPassword(username: string, newPassword: string): Promise<IdentityAccountView> {
+    this.assertMethod('password', 'password')
+    const signed = this.requireSigned()
+    if (!signed.admin) {
+      throw new IdentityError('only an admin may reset another account\'s password', 'IDENTITY_UNAUTHORIZED')
+    }
+    if (username === signed.id) {
+      throw new IdentityError('use changePassword to update your own password', 'IDENTITY_INVALID_ARGUMENT')
+    }
+    if (!isLocalPassword(newPassword)) {
+      throw new IdentityError('password must be 8–128 characters', 'IDENTITY_INVALID_ARGUMENT')
+    }
+    if (this.seedAdmins.includes(username)) {
+      throw new IdentityError(`Config admin "${username}" password cannot be reset by another account`, 'IDENTITY_UNAUTHORIZED')
+    }
+    const hashed = await hashLocalPassword(newPassword)
+    await this.mutateStore((users, lines) => {
+      const target = users.find(user => user.id === username)
+      if (target === undefined) {
+        throw new IdentityError(`unknown account "${username}"`, 'IDENTITY_INVALID_ARGUMENT')
+      }
+      if (accountIsAdmin(target, this.seedAdmins) && !signed.seedAdmin) {
+        throw new IdentityError('only a Config admin may reset another admin\'s password', 'IDENTITY_UNAUTHORIZED')
+      }
+      return {
+        lines,
+        users: users.map(user => (
+          user.id === username
+            ? { ...user, salt: hashed.salt, hash: hashed.hash, n: hashed.n }
+            : user
+        )),
+      }
+    })
+    this.revokeSessionsForAccount(username)
+    return this.loadedAccount(username)
+  }
+
+  /**
+   * Disable or re-enable another account. Disabling immediately signs out every
+   * active browser session bound to that account and refreshes Gateway access.
+   * @param username - registered target account id, not the signed-in admin or a Config `seedAdmin`.
+   * @param disabled - true to disable, false to re-enable.
+   * @returns the updated account.
+   */
+  async setAccountDisabled(username: string, disabled: boolean): Promise<IdentityAccountView> {
+    const signed = this.requireSigned()
+    if (!signed.admin) {
+      throw new IdentityError('only an admin may disable or enable an account', 'IDENTITY_UNAUTHORIZED')
+    }
+    if (username === signed.id) {
+      throw new IdentityError('cannot disable your own account', 'IDENTITY_INVALID_ARGUMENT')
+    }
+    if (this.seedAdmins.includes(username)) {
+      throw new IdentityError(`Config admin "${username}" cannot be disabled`, 'IDENTITY_INVALID_ARGUMENT')
+    }
+    await this.mutateStore((users, lines) => {
+      const target = users.find(user => user.id === username)
+      if (target === undefined) {
+        throw new IdentityError(`unknown account "${username}"`, 'IDENTITY_INVALID_ARGUMENT')
+      }
+      if (accountIsAdmin(target, this.seedAdmins) && !signed.seedAdmin) {
+        throw new IdentityError('only a Config admin may disable or enable another admin', 'IDENTITY_UNAUTHORIZED')
+      }
+      return {
+        lines,
+        users: users.map((user) => {
+          if (user.id !== username) return user
+          return storedUserWithActiveLine({
+            ...user,
+            disabled,
+          }, user.activeLineId)
+        }),
+      }
+    })
+    if (disabled) {
+      this.revokeSessionsForAccount(username)
+    } else {
+      this.refreshAccessForAccount(username)
+    }
+    return this.loadedAccount(username)
+  }
+
+  /**
+   * Rename an existing Host-wide business line. Requires admin.
+   * @param lineId - stored line id.
+   * @param name - replacement display name, 1–64 characters.
+   * @returns the updated line.
+   */
+  async renameLine(lineId: string, name: string): Promise<IdentityLineView> {
+    const signed = this.requireSigned()
+    if (!signed.admin) {
+      throw new IdentityError('only an admin may rename a business line', 'IDENTITY_UNAUTHORIZED')
+    }
+    const display = parseDisplayName(name)
+    if (display === undefined) {
+      throw new IdentityError('line name must be 1–64 characters', 'IDENTITY_INVALID_ARGUMENT')
+    }
+    this.requireLine(lineId)
+    await this.mutateStore((users, lines) => {
+      if (!lines.some(line => line.id === lineId)) {
+        throw new IdentityError(`unknown business line "${lineId}"`, 'IDENTITY_UNKNOWN_LINE')
+      }
+      return {
+        users,
+        lines: lines.map(line => (line.id === lineId ? { id: line.id, name: display } : line)),
+      }
+    })
+    return this.requireLine(lineId)
+  }
+
+  /**
+   * Delete a Host-wide business line and remove it from every account's memberships.
+   * Requires admin.
+   * @param lineId - stored line id.
+   */
+  async deleteLine(lineId: string): Promise<void> {
+    const signed = this.requireSigned()
+    if (!signed.admin) {
+      throw new IdentityError('only an admin may delete a business line', 'IDENTITY_UNAUTHORIZED')
+    }
+    this.requireLine(lineId)
+    await this.mutateStore((users, lines) => {
+      if (!lines.some(line => line.id === lineId)) {
+        throw new IdentityError(`unknown business line "${lineId}"`, 'IDENTITY_UNKNOWN_LINE')
+      }
+      return {
+        lines: lines.filter(line => line.id !== lineId),
+        users: users.map(user => leaveUser(user, lineId)),
+      }
+    })
   }
 
   /**
@@ -650,6 +841,34 @@ export class IdentityService extends Service {
     }
   }
 
+  private revokeSessionsForAccount(accountId: string): void {
+    if (this.processAccount?.id === accountId) {
+      this.processAccount = undefined
+    }
+    const revokedPeers: string[] = []
+    for (const [peerId, bound] of this.sessions) {
+      if (bound === accountId) {
+        this.sessions.delete(peerId)
+        revokedPeers.push(peerId)
+      }
+    }
+    for (const peerId of revokedPeers) this.refreshAccess(peerId)
+  }
+
+  private revokeOtherSessionsForAccount(accountId: string, keepPeerId: string | undefined): void {
+    if (keepPeerId !== undefined && this.processAccount?.id === accountId) {
+      this.processAccount = undefined
+    }
+    const revokedPeers: string[] = []
+    for (const [peerId, bound] of this.sessions) {
+      if (bound === accountId && peerId !== keepPeerId) {
+        this.sessions.delete(peerId)
+        revokedPeers.push(peerId)
+      }
+    }
+    for (const peerId of revokedPeers) this.refreshAccess(peerId)
+  }
+
   private loadedAccount(id: string): IdentityAccountView {
     const account = this.accounts.get(id)
     if (account === undefined) {
@@ -691,10 +910,19 @@ export class IdentityService extends Service {
   private async mutateStore(
     fn: (users: StoredLocalUser[], lines: StoredLine[]) => { users: StoredLocalUser[]; lines: StoredLine[] },
   ): Promise<void> {
+    await this.ensureHydrated()
+    await this.writeStore(fn)
+  }
+
+  private async writeStore(
+    fn: (users: StoredLocalUser[], lines: StoredLine[]) => { users: StoredLocalUser[]; lines: StoredLine[] },
+  ): Promise<void> {
     await this.credentials().modifyRecord(LOCAL_USERS_KEY, async (current) => {
       const users = parseStoredUsers(current)
       const stored = parseStoredLines(current)
-      const lines = stored.length > 0 ? stored : this.seedLines.map(line => ({ id: line.id, name: line.name }))
+      const lines = hasStoredLines(current)
+        ? stored
+        : this.seedLines.map(line => ({ id: line.id, name: line.name }))
       const next = fn(users, lines)
       return {
         kind: 'grant',
@@ -710,10 +938,12 @@ export class IdentityService extends Service {
   private async reloadAccounts(): Promise<void> {
     let users: StoredLocalUser[]
     let stored: StoredLine[]
+    let persistedLines: boolean
     try {
       const record = await this.credentials().readRecord(LOCAL_USERS_KEY)
       users = parseStoredUsers(record)
       stored = parseStoredLines(record)
+      persistedLines = hasStoredLines(record)
     } catch (error) {
       throw new IdentityError(
         'local account store is unreadable',
@@ -721,13 +951,14 @@ export class IdentityService extends Service {
         { cause: error },
       )
     }
-    this.lines = stored.length > 0 ? stored.map(lineView) : [...this.seedLines]
+    this.lines = persistedLines ? stored.map(lineView) : [...this.seedLines]
     this.accounts.clear()
     for (const user of users) {
       this.accounts.set(user.id, viewOf(user, this.seedAdmins))
     }
     if (this.processAccount !== undefined) {
-      this.processAccount = this.accounts.get(this.processAccount.id)
+      const refreshed = this.accounts.get(this.processAccount.id)
+      this.processAccount = refreshed?.disabled === true ? undefined : refreshed
     }
   }
 }

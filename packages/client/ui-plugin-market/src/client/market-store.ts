@@ -57,6 +57,8 @@ export interface DiscoverState {
   readonly sourceOptions: SourceOptions
   readonly saving: boolean
   readonly sourceFailure: SourceFailure | null
+  /** Whether the current caller may edit global market index sources; defaults to true when absent. */
+  readonly canManageSources?: boolean
 }
 
 /** The market entry version a detail read is about. */
@@ -167,6 +169,8 @@ function listingFailure(failure: RemoteFailure): ListingFailure {
   return failure.code === 'plugin-market/invalid-index' ? 'invalid' : 'fetch'
 }
 
+const noop = (): void => {}
+
 /** Owns Discover reads and source edits for one Client. */
 export class DiscoverController {
   /** Shared Discover state published to the tab. */
@@ -183,7 +187,7 @@ export class DiscoverController {
   /** Select the last source once the list it was added to arrives. */
   private selectAdded = false
   /** Runs the listing read that failed last. */
-  private failed: () => void = () => {}
+  private failed: () => void = noop
 
   /**
    * @param ctx - the plugin context whose `remote.pluginMarket` namespace answers.
@@ -194,6 +198,34 @@ export class DiscoverController {
   /** Stop publishing late settlements. */
   dispose(): void {
     this.disposed = true
+  }
+
+  /**
+   * Update whether the active caller may add or remove market index sources.
+   * Closes the source editor if access is withdrawn.
+   * @param allowed - true when `pluginMarket/setIndexes` is permitted.
+   */
+  setCanManageSources(allowed: boolean): void {
+    this.patch({ canManageSources: allowed, ...allowed ? {} : { editing: false, sourceFailure: null } })
+  }
+
+  /**
+   * Drop loaded market state and details when caller access is withdrawn,
+   * invalidating any in-flight reads while keeping the current source-management flag.
+   */
+  reset(): void {
+    this.indexRead += 1
+    this.listingRead += 1
+    this.detailSequence += 1
+    this.selectAdded = false
+    this.failed = noop
+    this.detailsReset()
+    const { canManageSources } = this.state()
+    this.store.set({
+      ...INITIAL,
+      /* v8 ignore next -- setCanManageSources always runs before listIndexes access grants */
+      ...canManageSources === undefined ? {} : { canManageSources },
+    })
   }
 
   /**

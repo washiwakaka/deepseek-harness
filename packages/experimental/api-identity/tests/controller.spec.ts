@@ -251,4 +251,45 @@ describe('identity Remote', () => {
     vi.spyOn(wired.ctx.identity, 'registerPassword').mockRejectedValueOnce(new Error('boom'))
     await expect(wired.api.registerPassword('alice', 'password1', 'Alice', abort.signal)).rejects.toThrow('boom')
   })
+
+  it('wires password change/reset, account disable/enable, and line rename/delete through Remote', async () => {
+    const { ctx } = await setup({
+      admins: ['alice'],
+      lines: [{ id: 'core', name: 'Core' }],
+    })
+    const abort = new AbortController()
+    const alice = caller(ctx, 'peer-alice')
+    const bob = caller(ctx, 'peer-bob')
+    await alice.identityController.registerPassword('alice', 'AlicePass1', 'Alice', abort.signal)
+    await bob.identityController.registerPassword('bob', 'BobPass123', 'Bob', abort.signal)
+    await alice.identityController.loginPassword('alice', 'AlicePass1', abort.signal)
+    await bob.identityController.loginPassword('bob', 'BobPass123', abort.signal)
+
+    await bob.identityController.changePassword('BobPass123', 'BobPass456', abort.signal)
+    bob.identityController.logout()
+    await bob.identityController.loginPassword('bob', 'BobPass456', abort.signal)
+
+    await alice.identityController.resetPassword('bob', 'BobPass789', abort.signal)
+    bob.identityController.logout()
+    await bob.identityController.loginPassword('bob', 'BobPass789', abort.signal)
+
+    const disabled = await alice.identityController.setAccountDisabled('bob', true, abort.signal)
+    expect(disabled.disabled).toBe(true)
+    expect(bob.identityController.status().current).toBeNull()
+    try {
+      await bob.identityController.loginPassword('bob', 'BobPass789', abort.signal)
+      expect.unreachable()
+    } catch (error: unknown) {
+      expect(remoteErrorOf(error)).toMatchObject({ code: 'identity/unauthorized' })
+    }
+    const reenabled = await alice.identityController.setAccountDisabled('bob', false, abort.signal)
+    expect(reenabled.disabled).toBeUndefined()
+
+    expect(await alice.identityController.renameLine('core', 'Core Platform', abort.signal)).toEqual({
+      id: 'core',
+      name: 'Core Platform',
+    })
+    await alice.identityController.deleteLine('core', abort.signal)
+    expect(alice.identityController.status().lines).toEqual([])
+  })
 })

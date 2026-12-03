@@ -15,7 +15,7 @@ import type { SettingsDescriptor, SettingsPathOp, SettingsForms } from '@deepsee
 import type {
   SettingsDescribeValue, SettingsNamespaceView, SettingsPathOpView,
 } from '@deepseek-ai/dsh-settings/types'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { CredentialsController } from './credentials.ts'
@@ -36,6 +36,21 @@ export interface SettingsControllerInternals {
   /** Host text-editor integration used to open the settings document. */
   readonly openTextFile?: (path: string, signal: AbortSignal) => Promise<void>
 }
+
+/** Per-caller namespace scope applied by {@link SettingsController}. */
+export interface SettingsAccessScope {
+  /**
+   * Whether the active caller may read and write `ns`.
+   * @param ns - settings namespace key.
+   * @returns true when access is granted.
+   */
+  canAccessNamespace(ns: string): boolean
+  /** When false, withhold `hasDocument` and refuse `openSettingsDocument`. */
+  readonly allowDocument?: boolean
+}
+
+/** Synchronous resolver returning the active caller's settings scope, or undefined when unrestricted. */
+export type SettingsAccessScopeResolver = (invocation: RemoteInvocation | undefined) => SettingsAccessScope | undefined
 
 /**
  * Project one redacted descriptor onto its wire view, field by field. The
@@ -75,6 +90,7 @@ declare module '@deepseek-ai/cordis' {
  */
 export class SettingsController extends TypertRemoteService {
   private readonly openTextFile: (path: string, signal: AbortSignal) => Promise<void>
+  private readonly accessScopes: SettingsAccessScopeResolver[] = []
 
   /**
    * Register the settings namespace and mount the credentials namespace beside
@@ -89,6 +105,26 @@ export class SettingsController extends TypertRemoteService {
   }
 
   /**
+   * Register a caller-scoped namespace filter; the most recently registered resolver governs.
+   * @param resolver - returns the active caller's access scope, or `undefined` when unrestricted.
+   * @returns disposer that removes this resolver.
+   */
+  registerAccessScope(resolver: SettingsAccessScopeResolver): () => void {
+    this.accessScopes.push(resolver)
+    let active = true
+    return () => {
+      if (!active) return
+      active = false
+      const index = this.accessScopes.lastIndexOf(resolver)
+      if (index !== -1) this.accessScopes.splice(index, 1)
+    }
+  }
+
+  private resolveAccessScope(): SettingsAccessScope | undefined {
+    return this.accessScopes.at(-1)?.(this.ctx.invocation)
+  }
+
+  /**
    * Describe every registered namespace for a configuration page: redacted
    * layered values plus the serialized schema the page renders its form from.
    * @returns provider writability, local-document presence, and one view per namespace.
@@ -96,11 +132,16 @@ export class SettingsController extends TypertRemoteService {
    */
   @Remote
   describe(): SettingsDescribeValue {
+    const scope = this.resolveAccessScope()
     const settings = this.provider()
+    const described = settings.describe({ redactSecrets: true })
+    const visible = scope === undefined
+      ? described
+      : described.filter(descriptor => scope.canAccessNamespace(String(descriptor.ns)))
     return {
       writable: settings.writable,
-      hasDocument: true,
-      namespaces: settings.describe({ redactSecrets: true }).map(namespaceView),
+      hasDocument: scope?.allowDocument !== false,
+      namespaces: visible.map(namespaceView),
     }
   }
 
@@ -165,6 +206,10 @@ export class SettingsController extends TypertRemoteService {
    */
   @Remote
   async openSettingsDocument(signal: AbortSignal): Promise<SettingsDocumentOpenValue> {
+    const scope = this.resolveAccessScope()
+    if (scope?.allowDocument === false) {
+      throw new RemoteError('settings/rejected', 'caller may not open the host settings document', { ns: '' })
+    }
     const settings = this.provider()
     if (isAborted(signal)) throw new RemoteError('gateway/cancelled', 'settings document open was aborted', {})
     let path: string
@@ -190,12 +235,16 @@ export class SettingsController extends TypertRemoteService {
     input: Record<string, JsonValue> | SettingsPathOpView[],
     expectedRevision: number | undefined,
   ): Promise<SettingsNamespaceView> {
+    const scope = this.resolveAccessScope()
     const parsed = settingsNamespaceRequestSchema.safeParse({ ns })
     if (!parsed.success) {
       throw new RemoteError('gateway/bad-request', `invalid payload for settings.${mode}`, { issues: parsed.error.issues })
     }
-    const settings = this.provider()
     const namespace = parsed.data.ns
+    if (scope !== undefined && !scope.canAccessNamespace(namespace)) {
+      throw new RemoteError('settings/rejected', `caller may not modify settings namespace "${namespace}"`, { ns: namespace })
+    }
+    const settings = this.provider()
     try {
       if (mode === 'update') await settings.update(namespace, input, expectedRevision)
       else if (mode === 'replace') await settings.replace(namespace, input, expectedRevision)

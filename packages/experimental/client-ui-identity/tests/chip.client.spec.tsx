@@ -55,6 +55,22 @@ const t = ((key: string, vars?: Record<string, string>) => {
   if (key === 'sessions.hint') {
     return 'Admins can see every session in the sidebar and can add, rename, or delete workspaces. Check Admin to promote a later user. Check Workspace to let that user add workspaces.'
   }
+  if (key === 'password.title') return 'Change password'
+  if (key === 'password.current') return 'Current password'
+  if (key === 'password.new') return 'New password (8–128 chars)'
+  if (key === 'password.change') return 'Update password'
+  if (key === 'password.changed') return 'Password updated'
+  if (key === 'users.disabled') return 'Disabled'
+  if (key === 'users.disable') return 'Disable'
+  if (key === 'users.enable') return 'Enable'
+  if (key === 'users.resetPassword') return 'Reset password'
+  if (key === 'users.resetPlaceholder') return 'New password (8–128 chars)'
+  if (key === 'users.resetDone') return `Password reset for ${vars?.name ?? ''}`
+  if (key === 'users.save') return 'Save'
+  if (key === 'users.cancel') return 'Cancel'
+  if (key === 'lines.rename') return 'Rename'
+  if (key === 'lines.delete') return 'Delete'
+  if (key === 'lines.confirmDelete') return 'Confirm delete'
   return key
 }) as never
 
@@ -351,7 +367,7 @@ describe('AccountChip', () => {
     expect(screen.getByText('No users yet')).toBeTruthy()
   })
 
-  it('registers from the register tab', async () => {
+  it('registers from the register tab and resets to sign in when reopened', async () => {
     const props = actions()
     render(<Chip t={t} wide {...props} useIdentity={useIdentity()} /> as never)
     fireEvent.click(screen.getByRole('button', { name: 'Account' }))
@@ -362,6 +378,193 @@ describe('AccountChip', () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Username and password' }))
     await vi.waitFor(() => {
       expect(props.register).toHaveBeenCalledWith('alice', 'password1', 'Alice')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Account' }))
+    expect(screen.getByRole('tab', { name: 'Sign in' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.queryByRole('textbox', { name: 'Display name' })).toBeNull()
+  })
+
+  it('supports password change, admin reset/disable, and line rename/delete in the account panel', async () => {
+    const props = {
+      ...actions(),
+      changePassword: vi.fn(async () => {}),
+      resetPassword: vi.fn(async () => {}),
+      setAccountDisabled: vi.fn(async () => {}),
+      renameLine: vi.fn(async () => {}),
+      deleteLine: vi.fn(async () => {}),
+    }
+    render(<Chip
+      t={t}
+      wide
+      {...props}
+      useIdentity={useIdentity({
+        current: { id: 'super', name: 'Super', admin: true, seedAdmin: true, activeLineId: 'core', memberships: [{ lineId: 'core', modelIds: [] }] },
+        lines: [{ id: 'core', name: 'Core' }],
+        accounts: [
+          { id: 'super', name: 'Super', admin: true, seedAdmin: true, activeLineId: 'core', memberships: [] },
+          { id: 'bob', name: 'Bob', admin: false, seedAdmin: false, activeLineId: null, memberships: [] },
+          { id: 'carol', name: 'Carol', admin: false, seedAdmin: false, disabled: true, activeLineId: null, memberships: [] },
+        ],
+      })}
+    /> as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Super · Core' }))
+
+    // Disable Bob and re-enable disabled Carol.
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }))
+    await vi.waitFor(() => {
+      expect(props.setAccountDisabled).toHaveBeenCalledWith('bob', true)
+      expect(screen.getByRole('button', { name: 'Enable' })).toHaveProperty('disabled', false)
+    })
+    expect(screen.getByText('Disabled')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+    await vi.waitFor(() => {
+      expect(props.setAccountDisabled).toHaveBeenCalledWith('carol', false)
+      expect(screen.getAllByRole('button', { name: 'Reset password' })[0]).toHaveProperty('disabled', false)
+    })
+
+    // Reset Bob's password via inline form.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reset password' })[0]!)
+    const resetInput = screen.getAllByLabelText('New password (8–128 chars)')[0]!
+    fireEvent.change(resetInput, { target: { value: 'BobReset99' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(props.resetPassword).toHaveBeenCalledWith('bob', 'BobReset99')
+      expect(screen.getByRole('button', { name: 'Rename' })).toHaveProperty('disabled', false)
+    })
+
+    // Rename and delete Core business line (with inline confirmation).
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    const lineInputs = screen.getAllByLabelText('Line name')
+    fireEvent.change(lineInputs[0]!, { target: { value: 'Platform Core' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(props.renameLine).toHaveBeenCalledWith('core', 'Platform Core')
+      expect(screen.getByRole('button', { name: 'Delete' })).toHaveProperty('disabled', false)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(props.deleteLine).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(props.deleteLine).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    await vi.waitFor(() => {
+      expect(props.deleteLine).toHaveBeenCalledWith('core')
+      expect(screen.getByRole('button', { name: 'Update password' })).toBeTruthy()
+    })
+
+    // Self-service password change.
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'OldPass123' } })
+    fireEvent.change(screen.getByLabelText('New password (8–128 chars)'), { target: { value: 'NewPass456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Update password' }))
+    await vi.waitFor(() => {
+      expect(props.changePassword).toHaveBeenCalledWith('OldPass123', 'NewPass456')
+    })
+  })
+
+  it('prevents a plain admin from demoting another admin, refreshes on open, and surfaces logout errors', async () => {
+    const props = {
+      ...actions(),
+      logout: vi.fn(async () => { throw new Error('network lost') }),
+      refresh: vi.fn(async () => {}),
+      resetPassword: vi.fn(async () => {}),
+      setAccountDisabled: vi.fn(async () => {}),
+    }
+    render(<Chip
+      t={t}
+      wide
+      {...props}
+      useIdentity={useIdentity({
+        current: { id: 'admin1', name: 'Admin 1', admin: true, seedAdmin: false, activeLineId: null, memberships: [] },
+        accounts: [
+          { id: 'super', name: 'Super', admin: true, seedAdmin: true, activeLineId: null, memberships: [] },
+          { id: 'admin1', name: 'Admin 1', admin: true, seedAdmin: false, activeLineId: null, memberships: [] },
+          { id: 'admin2', name: 'Admin 2', admin: true, seedAdmin: false, activeLineId: null, memberships: [] },
+          { id: 'bob', name: 'Bob', admin: false, seedAdmin: false, activeLineId: null, memberships: [] },
+        ],
+      })}
+    /> as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Admin 1' }))
+    expect(props.refresh).toHaveBeenCalledTimes(1)
+    const adminBoxes = screen.getAllByRole('checkbox', { name: 'Admin' })
+    // super, admin1 (self), and admin2 (peer admin) must all be disabled for a non-seed admin; only bob is editable.
+    expect(adminBoxes[0]).toHaveProperty('disabled', true)
+    expect(adminBoxes[1]).toHaveProperty('disabled', true)
+    expect(adminBoxes[2]).toHaveProperty('disabled', true)
+    expect(adminBoxes[3]).toHaveProperty('disabled', false)
+    // Only bob gets Disable / Reset password buttons.
+    expect(screen.getAllByRole('button', { name: 'Disable' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Reset password' })).toHaveLength(1)
+    // Logout error is surfaced cleanly in the panel instead of throwing unhandled.
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await vi.waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe('network lost')
+    })
+
+    // Cancel buttons close inline reset-password and rename forms without mutating.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+    expect(screen.getByLabelText('New password (8–128 chars)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('New password (8–128 chars)')).toBeNull()
+    expect(props.resetPassword).not.toHaveBeenCalled()
+  })
+
+  it('extracts RemoteError messages and ignores failed refresh on open', async () => {
+    const { RemoteError } = await import('@deepseek-ai/dsh-typert-protocol')
+    const props = {
+      ...actions(),
+      refresh: vi.fn(async () => { throw new Error('offline') }),
+      changePassword: vi.fn(async () => {
+        throw new RemoteError('identity/unauthorized', 'current password is wrong', { reason: 'bad' })
+      }),
+      renameLine: vi.fn(async () => {}),
+      resetPassword: vi.fn(async () => {}),
+      setAccountCapabilities: vi.fn(async () => {}),
+    }
+    render(<Chip
+      t={t}
+      wide
+      {...props}
+      useIdentity={useIdentity({
+        current: { id: 'alice', name: 'Alice', admin: true, seedAdmin: true, activeLineId: null, memberships: [] },
+        lines: [{ id: 'core', name: 'Core' }],
+        accounts: [
+          { id: 'alice', name: 'Alice', admin: true, seedAdmin: true, activeLineId: null, memberships: [] },
+          { id: 'dave', name: 'Dave', admin: false, seedAdmin: false, activeLineId: null, memberships: [] },
+        ],
+      })}
+    /> as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Alice' }))
+    expect(props.refresh).toHaveBeenCalledTimes(1)
+    // Toggle capability when target has no capabilities array yet.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Workspace' }))
+    await vi.waitFor(() => {
+      expect(props.setAccountCapabilities).toHaveBeenCalledWith('dave', ['workspace'])
+      expect(screen.getByRole('button', { name: 'Reset password' })).toHaveProperty('disabled', false)
+    })
+    // Toggle inline reset-password form open, submit empty, then toggle closed by clicking again.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+    const resetInput = screen.getAllByLabelText('New password (8–128 chars)')[0]!
+    fireEvent.submit(resetInput.closest('form')!)
+    expect(props.resetPassword).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }))
+    // Toggle inline rename form open, clear & submit empty, toggle closed, then open and Cancel.
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    const renameInput = document.querySelector<HTMLInputElement>('input[name="rename-line-core"]')!
+    fireEvent.change(renameInput, { target: { value: '   ' } })
+    fireEvent.submit(renameInput.closest('form')!)
+    expect(props.renameLine).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(props.renameLine).not.toHaveBeenCalled()
+    // Submit empty self-service password form (no-op), then submit invalid password to exercise RemoteError extraction.
+    fireEvent.submit(screen.getByRole('form', { name: 'Change password' }))
+    expect(props.changePassword).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'Wrong123' } })
+    fireEvent.change(screen.getByLabelText('New password (8–128 chars)'), { target: { value: 'ValidPass123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Update password' }))
+    await vi.waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe('current password is wrong')
     })
   })
 })

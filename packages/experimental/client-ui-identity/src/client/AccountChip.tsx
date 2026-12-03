@@ -4,6 +4,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { IdentityAccountView, IdentityCapability } from '@deepseek-ai/dsh-experimental-api-identity/types'
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { IdentitySessionSnapshot } from './session.ts'
 import { NS, type IdentityUiKey } from './locales.ts'
 import css from './AccountChip.module.css'
@@ -20,6 +21,12 @@ export interface AccountChipInjected {
   setActiveLine: (lineId: string | null) => Promise<void>
   setAccountAdmin: (username: string, admin: boolean) => Promise<void>
   setAccountCapabilities?: (username: string, capabilities: readonly IdentityCapability[]) => Promise<void>
+  changePassword?: (currentPassword: string, newPassword: string) => Promise<void>
+  resetPassword?: (username: string, newPassword: string) => Promise<void>
+  setAccountDisabled?: (username: string, disabled: boolean) => Promise<void>
+  renameLine?: (lineId: string, name: string) => Promise<void>
+  deleteLine?: (lineId: string) => Promise<void>
+  refresh?: () => Promise<void>
   hooks: { identity: HostObservable<IdentitySessionSnapshot> }
 }
 
@@ -30,6 +37,12 @@ export type AccountChipProps =
   & PropsLocale<typeof NS>
 
 type Copy = (key: IdentityUiKey, vars?: Record<string, string>) => string
+
+function errorMessage(reason: unknown, fallback: string): string {
+  const remote = remoteErrorOf(reason)
+  if (remote !== undefined) return remote.message
+  return reason instanceof Error ? reason.message : fallback
+}
 
 /**
  * Next allowlist after toggling one catalog model. Empty means every connected model.
@@ -84,7 +97,7 @@ function PasswordForm({
       onDone()
     }, (reason: unknown) => {
       setBusy(false)
-      setError(reason instanceof Error ? reason.message : t('auth.failed'))
+      setError(errorMessage(reason, t('auth.failed')))
     })
   }
   return (
@@ -182,7 +195,13 @@ function AccountPanel({
   setActiveLine,
   setAccountAdmin,
   setAccountCapabilities,
-  onLogout,
+  changePassword,
+  resetPassword,
+  setAccountDisabled,
+  renameLine,
+  deleteLine,
+  logout,
+  onClose,
 }: {
   t: Copy
   current: IdentityAccountView
@@ -194,20 +213,36 @@ function AccountPanel({
   setActiveLine: (lineId: string | null) => Promise<void>
   setAccountAdmin: (username: string, admin: boolean) => Promise<void>
   setAccountCapabilities?: ((username: string, capabilities: readonly IdentityCapability[]) => Promise<void>) | undefined
-  onLogout: () => void
+  changePassword?: ((currentPassword: string, newPassword: string) => Promise<void>) | undefined
+  resetPassword?: ((username: string, newPassword: string) => Promise<void>) | undefined
+  setAccountDisabled?: ((username: string, disabled: boolean) => Promise<void>) | undefined
+  renameLine?: ((lineId: string, name: string) => Promise<void>) | undefined
+  deleteLine?: ((lineId: string) => Promise<void>) | undefined
+  logout: () => Promise<void>
+  onClose: () => void
 }) {
   const [lineId, setLineId] = useState('')
   const [lineName, setLineName] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [resetTarget, setResetTarget] = useState<string | null>(null)
+  const [resetValue, setResetValue] = useState('')
+  const [editingLineId, setEditingLineId] = useState<string | null>(null)
+  const [editingLineName, setEditingLineName] = useState('')
+  const [confirmDeleteLineId, setConfirmDeleteLineId] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const run = (action: () => Promise<void>): void => {
+  const run = (action: () => Promise<void>, onSuccess?: () => void): void => {
     setBusy(true)
     setError(null)
+    setNotice(null)
     void action().then(() => {
       setBusy(false)
+      onSuccess?.()
     }, (reason: unknown) => {
       setBusy(false)
-      setError(reason instanceof Error ? reason.message : t('manage.failed'))
+      setError(errorMessage(reason, t('manage.failed')))
     })
   }
   const membership = current.memberships.find(row => row.lineId === current.activeLineId)
@@ -216,6 +251,8 @@ function AccountPanel({
       <span className={css.who}>
         {current.admin ? t('chip.admin', { name: current.name }) : current.name}
       </span>
+      {notice !== null && <span className={css.notice} role="status">{notice}</span>}
+      {error !== null && <span className={css.error} role="status">{error}</span>}
       {current.admin && (
         <section className={css.section} aria-label={t('users.title')}>
           <span className={css.heading}>{t('users.title')}</span>
@@ -227,40 +264,125 @@ function AccountPanel({
                 {snapshot.accounts.map((account) => {
                   const lineNames = account.memberships
                     .map(row => snapshot.lines.find(line => line.id === row.lineId)?.name ?? row.lineId)
+                  const canManageTarget = account.id !== current.id
+                    && !account.seedAdmin
+                    && (!account.admin || current.seedAdmin)
                   return (
-                    <li key={account.id} className={css.row}>
-                      <span>
-                        {account.admin ? t('chip.admin', { name: account.name }) : account.name}
-                        <span className={css.hint}>
-                          {lineNames.length === 0 ? t('users.none') : lineNames.join(' · ')}
-                        </span>
-                        {current.seedAdmin && !account.seedAdmin && setAccountCapabilities !== undefined && (
-                          <span className={css.caps}>
-                            {CAPABILITY_ROWS.map(cap => (
-                              <Checkbox
-                                key={cap.id}
-                                checked={account.capabilities?.includes(cap.id) === true}
-                                disabled={busy}
-                                label={t(cap.labelKey)}
-                                onChange={(next) => {
-                                  run(() => setAccountCapabilities(
-                                    account.id,
-                                    nextCapabilities(account.capabilities, cap.id, next),
-                                  ))
-                                }}
-                              />
-                            ))}
+                    <li key={account.id}>
+                      <div className={css.row}>
+                        <span>
+                          <span>
+                            {account.admin ? t('chip.admin', { name: account.name }) : account.name}
+                            {account.disabled === true && (
+                              <span className={css.badgeDisabled}>{t('users.disabled')}</span>
+                            )}
                           </span>
-                        )}
-                      </span>
-                      <Checkbox
-                        checked={account.admin}
-                        disabled={busy || account.id === current.id || account.seedAdmin}
-                        label={t('users.admin')}
-                        onChange={(next) => {
-                          run(() => setAccountAdmin(account.id, next))
-                        }}
-                      />
+                          <span className={css.hint}>
+                            {lineNames.length === 0 ? t('users.none') : lineNames.join(' · ')}
+                          </span>
+                          {current.seedAdmin && !account.seedAdmin && setAccountCapabilities !== undefined && (
+                            <span className={css.caps}>
+                              {CAPABILITY_ROWS.map(cap => (
+                                <Checkbox
+                                  key={cap.id}
+                                  checked={account.capabilities?.includes(cap.id) === true}
+                                  disabled={busy}
+                                  label={t(cap.labelKey)}
+                                  onChange={(next) => {
+                                    run(() => setAccountCapabilities(
+                                      account.id,
+                                      nextCapabilities(account.capabilities, cap.id, next),
+                                    ))
+                                  }}
+                                />
+                              ))}
+                            </span>
+                          )}
+                        </span>
+                        <div className={css.actions}>
+                          <Checkbox
+                            checked={account.admin}
+                            disabled={
+                              busy
+                              || account.id === current.id
+                              || account.seedAdmin
+                              || (account.admin && !current.seedAdmin)
+                            }
+                            label={t('users.admin')}
+                            onChange={(next) => {
+                              run(() => setAccountAdmin(account.id, next))
+                            }}
+                          />
+                          {canManageTarget && setAccountDisabled !== undefined && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => {
+                                run(() => setAccountDisabled(account.id, account.disabled !== true))
+                              }}
+                            >
+                              {account.disabled === true ? t('users.enable') : t('users.disable')}
+                            </Button>
+                          )}
+                          {canManageTarget && resetPassword !== undefined && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => {
+                                setResetTarget(resetTarget === account.id ? null : account.id)
+                                setResetValue('')
+                              }}
+                            >
+                              {t('users.resetPassword')}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {canManageTarget && resetTarget === account.id && resetPassword !== undefined && (
+                        <form
+                          className={css.inlineForm}
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            if (resetValue === '') return
+                            run(
+                              () => resetPassword(account.id, resetValue),
+                              () => {
+                                setResetTarget(null)
+                                setResetValue('')
+                                setNotice(t('users.resetDone', { name: account.name }))
+                              },
+                            )
+                          }}
+                        >
+                          <Input
+                            name={`reset-password-${account.id}`}
+                            type="password"
+                            autoComplete="new-password"
+                            placeholder={t('users.resetPlaceholder')}
+                            aria-label={t('users.resetPlaceholder')}
+                            value={resetValue}
+                            disabled={busy}
+                            onChange={(event) => { setResetValue(event.target.value) }}
+                          />
+                          <Button type="submit" variant="primary" size="sm" disabled={busy || resetValue === ''}>
+                            {t('users.save')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              setResetTarget(null)
+                              setResetValue('')
+                            }}
+                          >
+                            {t('users.cancel')}
+                          </Button>
+                        </form>
+                      )}
                     </li>
                   )
                 })}
@@ -278,23 +400,129 @@ function AccountPanel({
                 const joined = current.memberships.some(row => row.lineId === line.id)
                 const active = current.activeLineId === line.id
                 return (
-                  <li key={line.id} className={css.row}>
-                    <Checkbox
-                      checked={joined}
-                      disabled={busy}
-                      label={line.name}
-                      onChange={(next) => {
-                        run(() => next ? joinLine(line.id) : leaveLine(line.id))
-                      }}
-                    />
-                    {joined && (
-                      <Button
-                        variant={active ? 'primary' : 'outline'}
-                        disabled={busy || active}
-                        onClick={() => { run(() => setActiveLine(line.id)) }}
+                  <li key={line.id}>
+                    <div className={css.row}>
+                      <Checkbox
+                        checked={joined}
+                        disabled={busy}
+                        label={line.name}
+                        onChange={(next) => {
+                          run(() => next ? joinLine(line.id) : leaveLine(line.id))
+                        }}
+                      />
+                      <div className={css.actions}>
+                        {joined && (
+                          <Button
+                            variant={active ? 'primary' : 'outline'}
+                            size="sm"
+                            disabled={busy || active}
+                            onClick={() => { run(() => setActiveLine(line.id)) }}
+                          >
+                            {active ? t('lines.active') : t('lines.use')}
+                          </Button>
+                        )}
+                        {current.admin && renameLine !== undefined && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => {
+                              setConfirmDeleteLineId(null)
+                              setEditingLineId(editingLineId === line.id ? null : line.id)
+                              setEditingLineName(line.name)
+                            }}
+                          >
+                            {t('lines.rename')}
+                          </Button>
+                        )}
+                        {current.admin && deleteLine !== undefined && (
+                          confirmDeleteLineId === line.id
+                            ? (
+                              <>
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    run(() => deleteLine(line.id), () => {
+                                      setConfirmDeleteLineId(null)
+                                    })
+                                  }}
+                                >
+                                  {t('lines.confirmDelete')}
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => { setConfirmDeleteLineId(null) }}
+                                >
+                                  {t('users.cancel')}
+                                </Button>
+                              </>
+                            )
+                            : (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => {
+                                  setEditingLineId(null)
+                                  setEditingLineName('')
+                                  setConfirmDeleteLineId(line.id)
+                                }}
+                              >
+                                {t('lines.delete')}
+                              </Button>
+                            )
+                        )}
+                      </div>
+                    </div>
+                    {current.admin && editingLineId === line.id && renameLine !== undefined && (
+                      <form
+                        className={css.inlineForm}
+                        onSubmit={(event) => {
+                          event.preventDefault()
+                          const trimmed = editingLineName.trim()
+                          if (trimmed === '') return
+                          run(
+                            () => renameLine(line.id, trimmed),
+                            () => {
+                              setEditingLineId(null)
+                              setEditingLineName('')
+                            },
+                          )
+                        }}
                       >
-                        {active ? t('lines.active') : t('lines.use')}
-                      </Button>
+                        <Input
+                          name={`rename-line-${line.id}`}
+                          placeholder={t('lines.name')}
+                          aria-label={t('lines.name')}
+                          value={editingLineName}
+                          disabled={busy}
+                          onChange={(event) => { setEditingLineName(event.target.value) }}
+                        />
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          size="sm"
+                          disabled={busy || editingLineName.trim() === ''}
+                        >
+                          {t('users.save')}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingLineId(null)
+                            setEditingLineName('')
+                          }}
+                        >
+                          {t('users.cancel')}
+                        </Button>
+                      </form>
                     )}
                   </li>
                 )
@@ -372,8 +600,56 @@ function AccountPanel({
               </>
             )}
       </section>
-      <Button variant="outline" onClick={onLogout}>{t('logout')}</Button>
-      {error !== null && <span className={css.error} role="status">{error}</span>}
+      {changePassword !== undefined && (
+        <section className={css.section} aria-label={t('password.title')}>
+          <span className={css.heading}>{t('password.title')}</span>
+          <form
+            className={css.create}
+            aria-label={t('password.title')}
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (currentPassword === '' || newPassword === '') return
+              run(
+                () => changePassword(currentPassword, newPassword),
+                () => {
+                  setCurrentPassword('')
+                  setNewPassword('')
+                  setNotice(t('password.changed'))
+                },
+              )
+            }}
+          >
+            <Input
+              name="current-password"
+              type="password"
+              autoComplete="current-password"
+              placeholder={t('password.current')}
+              aria-label={t('password.current')}
+              value={currentPassword}
+              disabled={busy}
+              onChange={(event) => { setCurrentPassword(event.target.value) }}
+            />
+            <Input
+              name="new-password"
+              type="password"
+              autoComplete="new-password"
+              placeholder={t('password.new')}
+              aria-label={t('password.new')}
+              value={newPassword}
+              disabled={busy}
+              onChange={(event) => { setNewPassword(event.target.value) }}
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={busy || currentPassword === '' || newPassword === ''}
+            >
+              {t('password.change')}
+            </Button>
+          </form>
+        </section>
+      )}
+      <Button variant="outline" disabled={busy} onClick={() => { run(logout, onClose) }}>{t('logout')}</Button>
     </div>
   )
 }
@@ -392,6 +668,12 @@ export function AccountChip({
   setActiveLine,
   setAccountAdmin,
   setAccountCapabilities,
+  changePassword,
+  resetPassword,
+  setAccountDisabled,
+  renameLine,
+  deleteLine,
+  refresh,
   useIdentity,
 }: AccountChipProps) {
   const snapshot = useIdentity(value => value)
@@ -409,20 +691,30 @@ export function AccountChip({
     : lineName === undefined
       ? t('chip.signedIn', { name: current.name })
       : t('chip.signedInLine', { name: current.name, line: lineName })
+  const closeModal = (): void => {
+    setOpen(false)
+    setMode('login')
+  }
   return (
     <>
       <button
         type="button"
         className={wide ? css.chip : `${css.chip} ${css.narrow}`}
         aria-label={current === undefined ? t('chip.aria') : label}
-        onClick={() => { setOpen(true) }}
+        onClick={() => {
+          setMode('login')
+          setOpen(true)
+          void refresh?.().catch((refreshError: unknown) => {
+            void refreshError
+          })
+        }}
       >
         <IconUserOutlineRegular size={wide ? 16 : 18} />
         {wide && <span className={css.label}>{label}</span>}
       </button>
       <Modal
         open={open}
-        onClose={() => { setOpen(false) }}
+        onClose={closeModal}
         title={t('modal.title')}
         closeLabel={t('modal.close')}
         {...(current !== undefined
@@ -443,7 +735,13 @@ export function AccountChip({
               setActiveLine={setActiveLine}
               setAccountAdmin={setAccountAdmin}
               setAccountCapabilities={setAccountCapabilities}
-              onLogout={() => { void logout().then(() => { setOpen(false) }) }}
+              changePassword={changePassword}
+              resetPassword={resetPassword}
+              setAccountDisabled={setAccountDisabled}
+              renameLine={renameLine}
+              deleteLine={deleteLine}
+              logout={logout}
+              onClose={closeModal}
             />
           )
           : (
@@ -464,7 +762,7 @@ export function AccountChip({
                   mode={mode}
                   login={login}
                   registerAccount={register}
-                  onDone={() => { setOpen(false) }}
+                  onDone={closeModal}
                 />
               )}
               {oauth.length > 0 && (

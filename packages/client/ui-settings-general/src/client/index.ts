@@ -251,49 +251,51 @@ export function apply(ctx: ClientContext): void {
       },
     },
   })
-  // The settings shell reads this host's configuration, so it follows access to its description.
+  // The settings shell hosts Host-wide configuration and onboarding, so it follows
+  // full Host settings access rather than scoped per-plugin settings reads.
   ctx.remoteAccess.whenAccess('settings/describe', () =>
-    ctx.slots.inject('sidebar.settings', () => {
-      const shellHandle = createSettingsShellStore()
-      const shellInstance = shellHandle.create()
-      const shellStore: typeof shellHandle = { ...shellHandle, create: () => shellInstance }
-      const disposeCommand = ctx.shortcuts.register({
-        id: 'settings.open' as ShortcutCommandId, label: () => t('shortcut.open'), aliases: ['settings', 'preferences'],
-        defaults: {
-          'desktop:macos': { code: 'Comma', modifiers: ['primary'] },
-          'desktop:windows': { code: 'Comma', modifiers: ['primary'] },
-          'desktop:linux': { code: 'Comma', modifiers: ['primary'] },
-          'web:macos': { code: 'Comma', modifiers: ['primary', 'alt'] },
-          'web:windows': { code: 'Comma', modifiers: ['primary', 'alt'] },
-        },
-        regions: ['page', 'editable', 'terminal'], modals: ['settings'],
-        resolve: ({ modal }) => {
-          if (modal !== null && modal !== 'settings') return { status: 'blocked', reason: 'modal' }
-          return { status: 'handled', run: () => {
-            if (modal === 'settings') closeTopModal(document)
-            else shellInstance.actions.open()
-          } }
-        },
-      })
+    ctx.remoteAccess.whenAccess('settings/openSettingsDocument', () =>
+      ctx.slots.inject('sidebar.settings', () => {
+        const shellHandle = createSettingsShellStore()
+        const shellInstance = shellHandle.create()
+        const shellStore: typeof shellHandle = { ...shellHandle, create: () => shellInstance }
+        const disposeCommand = ctx.shortcuts.register({
+          id: 'settings.open' as ShortcutCommandId, label: () => t('shortcut.open'), aliases: ['settings', 'preferences'],
+          defaults: {
+            'desktop:macos': { code: 'Comma', modifiers: ['primary'] },
+            'desktop:windows': { code: 'Comma', modifiers: ['primary'] },
+            'desktop:linux': { code: 'Comma', modifiers: ['primary'] },
+            'web:macos': { code: 'Comma', modifiers: ['primary', 'alt'] },
+            'web:windows': { code: 'Comma', modifiers: ['primary', 'alt'] },
+          },
+          regions: ['page', 'editable', 'terminal'], modals: ['settings'],
+          resolve: ({ modal }) => {
+            if (modal !== null && modal !== 'settings') return { status: 'blocked', reason: 'modal' }
+            return { status: 'handled', run: () => {
+              if (modal === 'settings') closeTopModal(document)
+              else shellInstance.actions.open()
+            } }
+          },
+        })
 
-      const disposeSlot = ctx.slots.register({
-        name: 'sidebar.settings',
-        locale: NS,
-        store: shellStore,
-        children: {
-          'settings.launcher': { kind: 'single', scope: 'root' },
-          'settings.notice': { kind: 'single', scope: 'root' },
-          'settings.trigger': { kind: 'single', scope: 'root' },
-          'settings.header': { kind: 'single', scope: 'root' },
-          'settings.action': { kind: 'list', scope: 'root' },
-          'settings.close': { kind: 'single', scope: 'root' },
-          'settings.section.icon': { kind: 'list', scope: 'root', inline: true },
-          'settings.onboarding': { kind: 'list', scope: 'root' },
-        },
-        inject: shellInjected,
-      }, SettingsRoot)
-      return () => { disposeCommand(); disposeSlot() }
-    }))
+        const disposeSlot = ctx.slots.register({
+          name: 'sidebar.settings',
+          locale: NS,
+          store: shellStore,
+          children: {
+            'settings.launcher': { kind: 'single', scope: 'root' },
+            'settings.notice': { kind: 'single', scope: 'root' },
+            'settings.trigger': { kind: 'single', scope: 'root' },
+            'settings.header': { kind: 'single', scope: 'root' },
+            'settings.action': { kind: 'list', scope: 'root' },
+            'settings.close': { kind: 'single', scope: 'root' },
+            'settings.section.icon': { kind: 'list', scope: 'root', inline: true },
+            'settings.onboarding': { kind: 'list', scope: 'root' },
+          },
+          inject: shellInjected,
+        }, SettingsRoot)
+        return () => { disposeCommand(); disposeSlot() }
+      })))
 
   ctx.slots.inject('settings.trigger', () =>
     ctx.slots.register({ name: 'settings.trigger', locale: NS }, TriggerContent))

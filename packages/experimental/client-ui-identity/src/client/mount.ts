@@ -35,16 +35,23 @@ export const inject = ['remote', 'slots', 'locale']
  * Replace the Client snapshot from Host status and the Settings catalog.
  * @param ctx - Client Context with identity Remote.
  * @param session - published snapshot store.
+ * @param token - monotonic generation check to drop stale responses.
  * @param fallback - account to keep when status fails after a mutation.
  */
 async function pullStatus(
   ctx: ClientContext,
   session: IdentitySessionStore,
+  token: { readonly id: number; current: () => boolean },
   fallback?: IdentityAccountView,
 ): Promise<void> {
   const status = await ctx.remote.identity.status()
-  const catalog = await ctx.remote.identity.listCatalogModels()
-  const models = catalog.ok ? catalog.value : session.getSnapshot().models
+  if (!token.current()) return
+  const signedIn = status.ok ? status.value.current !== null : fallback !== undefined
+  const catalog = signedIn ? await ctx.remote.identity.listCatalogModels() : undefined
+  if (!token.current()) return
+  const models = signedIn
+    ? (catalog !== undefined && catalog.ok ? catalog.value : session.getSnapshot().models)
+    : []
   if (status.ok) {
     session.set({
       current: status.value.current === null ? undefined : status.value.current,
@@ -64,16 +71,77 @@ async function pullStatus(
   }
 }
 
+interface RemoteAccessWatcher {
+  whenAccess(action: string, callback: () => () => void): () => void
+}
+
 function registerIdentityUi(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'client-ui-identity: dictionaries')
   const session = new IdentitySessionStore()
   ctx.provide('identitySession', session)
-  ctx.effect(() => {
-    void pullStatus(ctx, session).catch((statusError: unknown) => {
+  let generation = 0
+  let disposed = false
+  const nextToken = () => {
+    const id = ++generation
+    return { id, current: () => !disposed && generation === id }
+  }
+  const refreshStatus = (fallback?: IdentityAccountView): Promise<void> => (
+    pullStatus(ctx, session, nextToken(), fallback)
+  )
+  const safeRefresh = (): void => {
+    void refreshStatus().catch((statusError: unknown) => {
       void statusError
     })
-    return () => {}
+  }
+  ctx.effect(() => {
+    disposed = false
+    safeRefresh()
+    return () => {
+      disposed = true
+      generation += 1
+    }
   }, 'client-ui-identity: status')
+  ctx.inject(['remoteAccess'] as never, (accessCtx) => {
+    const access = (accessCtx as { remoteAccess?: RemoteAccessWatcher }).remoteAccess
+    if (access === undefined) return
+    accessCtx.effect(() => {
+      let stopped = false
+      const syncIfSignedIn = (): void => {
+        if (stopped || disposed || session.getSnapshot().current === undefined) return
+        safeRefresh()
+      }
+      const dSigned = access.whenAccess('identity/changePassword', () => {
+        if (!stopped && !disposed && session.getSnapshot().current === undefined) {
+          safeRefresh()
+        }
+        return () => {
+          if (stopped || disposed || session.getSnapshot().current === undefined) return
+          generation += 1
+          session.set({
+            ...session.getSnapshot(),
+            current: undefined,
+            accounts: [],
+            models: [],
+          })
+          safeRefresh()
+        }
+      })
+      const dAdmin = access.whenAccess('identity/listAccounts', () => {
+        syncIfSignedIn()
+        return () => { syncIfSignedIn() }
+      })
+      const dWorkspace = access.whenAccess('workspace/create', () => {
+        syncIfSignedIn()
+        return () => { syncIfSignedIn() }
+      })
+      return () => {
+        stopped = true
+        dWorkspace()
+        dAdmin()
+        dSigned()
+      }
+    }, 'client-ui-identity: access sync')
+  })
   ctx.effect(() => {
     let accountId = session.getSnapshot().current?.id
     return session.subscribe(() => {
@@ -102,18 +170,19 @@ function registerIdentityUi(ctx: ClientContext): void {
         login: async (username, password) => {
           const result = await ctx.remote.identity.loginPassword(username, password)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session, result.value)
+          await refreshStatus(result.value)
         },
         register: async (username, password, name) => {
           const created = await ctx.remote.identity.registerPassword(username, password, name)
           if (!created.ok) throw created.error
           const result = await ctx.remote.identity.loginPassword(username, password)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session, result.value)
+          await refreshStatus(result.value)
         },
         logout: async () => {
           const result = await ctx.remote.identity.logout()
           if (!result.ok) throw result.error
+          generation += 1
           session.set({
             ...session.getSnapshot(),
             current: undefined,
@@ -124,37 +193,64 @@ function registerIdentityUi(ctx: ClientContext): void {
         createLine: async (id, name) => {
           const result = await ctx.remote.identity.createLine(id, name)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session)
+          await refreshStatus()
         },
         joinLine: async (lineId) => {
           const result = await ctx.remote.identity.joinLine(lineId)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session, result.value)
+          await refreshStatus(result.value)
         },
         leaveLine: async (lineId) => {
           const result = await ctx.remote.identity.leaveLine(lineId)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session, result.value)
+          await refreshStatus(result.value)
         },
         setLineModels: async (lineId, modelIds) => {
           const result = await ctx.remote.identity.setLineModels(lineId, modelIds)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session, result.value)
+          await refreshStatus(result.value)
         },
         setActiveLine: async (lineId) => {
           const result = await ctx.remote.identity.setActiveLine(lineId)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session, result.value)
+          await refreshStatus(result.value)
         },
         setAccountAdmin: async (username, admin) => {
           const result = await ctx.remote.identity.setAccountAdmin(username, admin)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session)
+          await refreshStatus()
         },
         setAccountCapabilities: async (username, capabilities) => {
           const result = await ctx.remote.identity.setAccountCapabilities(username, capabilities)
           if (!result.ok) throw result.error
-          await pullStatus(ctx, session)
+          await refreshStatus()
+        },
+        changePassword: async (currentPassword, newPassword) => {
+          const result = await ctx.remote.identity.changePassword(currentPassword, newPassword)
+          if (!result.ok) throw result.error
+        },
+        resetPassword: async (username, newPassword) => {
+          const result = await ctx.remote.identity.resetPassword(username, newPassword)
+          if (!result.ok) throw result.error
+          await refreshStatus()
+        },
+        setAccountDisabled: async (username, disabled) => {
+          const result = await ctx.remote.identity.setAccountDisabled(username, disabled)
+          if (!result.ok) throw result.error
+          await refreshStatus()
+        },
+        renameLine: async (lineId, name) => {
+          const result = await ctx.remote.identity.renameLine(lineId, name)
+          if (!result.ok) throw result.error
+          await refreshStatus()
+        },
+        deleteLine: async (lineId) => {
+          const result = await ctx.remote.identity.deleteLine(lineId)
+          if (!result.ok) throw result.error
+          await refreshStatus()
+        },
+        refresh: async () => {
+          await refreshStatus()
         },
         hooks: { identity: session },
       }),

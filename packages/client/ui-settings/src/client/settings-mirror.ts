@@ -147,6 +147,15 @@ export class SettingsDescribeMirror implements SettingsDescribeFace {
   }
 
   /**
+   * Drop the held settings view and suppress publication of any in-flight read.
+   */
+  reset(): void {
+    this.generation += 1
+    this.rerun = false
+    this.store.set({ status: 'idle', view: undefined, error: null })
+  }
+
+  /**
    * Convenience row lookup on the held view.
    * @param ns - namespace identity.
    * @returns the namespace view, or undefined while unanswered or unregistered.

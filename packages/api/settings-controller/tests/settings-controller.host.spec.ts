@@ -104,3 +104,29 @@ it('classifies document preparation failures and cancellation during opening', a
   abort = new AbortController()
   await expect(controller.openSettingsDocument(abort.signal)).rejects.toMatchObject({ code: 'gateway/cancelled' })
 })
+
+it('scopes describe, writes, and document opening when an access scope is registered', async () => {
+  const { ctx, controller } = await boot()
+  const allow = new Set(['first'])
+  const dispose = controller.registerAccessScope(() => ({
+    allowDocument: false,
+    canAccessNamespace: ns => allow.has(ns),
+  }))
+
+  const scoped = controller.describe()
+  expect(scoped.hasDocument).toBe(false)
+  expect(scoped.namespaces.map(row => row.ns)).toEqual(['first'])
+
+  await expect(controller.update('first', { count: 7 }, undefined)).resolves.toMatchObject({ ns: 'first' })
+  await expect(controller.update('second', { count: 1 }, undefined)).rejects.toMatchObject({ code: 'settings/rejected' })
+  await expect(controller.replace('second', { count: 1 }, undefined)).rejects.toMatchObject({ code: 'settings/rejected' })
+  await expect(controller.mutate('second', [], undefined)).rejects.toMatchObject({ code: 'settings/rejected' })
+  await expect(controller.openSettingsDocument(new AbortController().signal)).rejects.toMatchObject({ code: 'settings/rejected' })
+
+  dispose()
+  // Idempotent double dispose is safe.
+  dispose()
+  expect(controller.describe().hasDocument).toBe(true)
+  expect(controller.describe().namespaces.length).toBeGreaterThanOrEqual(1)
+  expect(ctx.settings.describe().length).toBeGreaterThanOrEqual(1)
+})

@@ -32,6 +32,7 @@ function toRemoteError(error: IdentityError): RemoteError {
       return new RemoteError('identity/unknown-method', error.message, { reason: error.message }, { cause: error })
     case 'IDENTITY_BAD_CREDENTIALS':
     case 'IDENTITY_UNAUTHORIZED':
+    case 'IDENTITY_ACCOUNT_DISABLED':
       return new RemoteError('identity/unauthorized', error.message, { reason: error.message }, { cause: error })
     case 'IDENTITY_ACCOUNT_EXISTS':
     case 'IDENTITY_LINE_EXISTS':
@@ -51,6 +52,7 @@ function toWire(account: HostAccount): IdentityAccountView {
     name: account.name,
     admin: account.admin,
     seedAdmin: account.seedAdmin,
+    ...(account.disabled === true ? { disabled: true } : {}),
     ...(account.capabilities === undefined || account.capabilities.length === 0
       ? {}
       : { capabilities: [...account.capabilities] }),
@@ -262,5 +264,75 @@ export default class IdentityController extends TypertRemoteService {
   @Remote
   async setActiveLine(lineId: string | null, signal: AbortSignal): Promise<IdentityAccountView> {
     return toWire(await mutate(signal, () => this.ctx.identity.setActiveLine(lineId ?? undefined)))
+  }
+
+  /**
+   * Change the signed-in account's own password.
+   * @param currentPassword - existing password for verification.
+   * @param newPassword - replacement secret.
+   * @param signal - Client cancellation.
+   */
+  @Remote
+  async changePassword(
+    currentPassword: string,
+    newPassword: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await mutate(signal, () => this.ctx.identity.changePassword(currentPassword, newPassword))
+  }
+
+  /**
+   * Reset another account's password. Requires admin.
+   * @param username - target account id.
+   * @param newPassword - replacement secret.
+   * @param signal - Client cancellation.
+   * @returns the updated account.
+   */
+  @Remote
+  async resetPassword(
+    username: string,
+    newPassword: string,
+    signal: AbortSignal,
+  ): Promise<IdentityAccountView> {
+    return toWire(await mutate(signal, () => this.ctx.identity.resetPassword(username, newPassword)))
+  }
+
+  /**
+   * Disable or re-enable another account. Requires admin.
+   * @param username - target account id.
+   * @param disabled - true to disable, false to re-enable.
+   * @param signal - Client cancellation.
+   * @returns the updated account.
+   */
+  @Remote
+  async setAccountDisabled(
+    username: string,
+    disabled: boolean,
+    signal: AbortSignal,
+  ): Promise<IdentityAccountView> {
+    return toWire(await mutate(signal, () => this.ctx.identity.setAccountDisabled(username, disabled)))
+  }
+
+  /**
+   * Rename an existing Host-wide business line. Requires admin.
+   * @param lineId - stored line id.
+   * @param name - replacement display name.
+   * @param signal - Client cancellation.
+   * @returns the updated line.
+   */
+  @Remote
+  async renameLine(lineId: string, name: string, signal: AbortSignal): Promise<IdentityLineView> {
+    const line = await mutate(signal, () => this.ctx.identity.renameLine(lineId, name))
+    return { id: line.id, name: line.name }
+  }
+
+  /**
+   * Delete a Host-wide business line. Requires admin.
+   * @param lineId - stored line id.
+   * @param signal - Client cancellation.
+   */
+  @Remote
+  async deleteLine(lineId: string, signal: AbortSignal): Promise<void> {
+    await mutate(signal, () => this.ctx.identity.deleteLine(lineId))
   }
 }

@@ -109,7 +109,7 @@ ctx.slots.inject('settings.general.group.acme.item', () => ctx.slots.register({
 
 引导账本按升序投影，每次只挂载一个步骤。注册方持有持久化完成状态、能力就绪状态、文案、变更操作与可见包装，因此独立注册的流程无法堆叠，外壳也不会成为第二个配置事实来源。可见步骤自行持有弹窗框架与应用根节点 `inert` 生命周期。
 
-访问控制：设置外壳与 `settings.open` 快捷键只在当前 Peer 可以调用 `settings/describe` 时注册。owner 始终有权限。
+访问控制：设置外壳与 `settings.open` 快捷键只在当前 Peer 同时可以调用 `settings/describe` 和 `settings/openSettingsDocument` 时注册。owner 始终有权限。
 
 -----
 
