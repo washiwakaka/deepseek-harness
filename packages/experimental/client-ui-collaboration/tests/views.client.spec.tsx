@@ -360,16 +360,45 @@ describe('collaboration-room views', () => {
     expect(screen.getByRole('group', { name: 'Room message from Alice' }).parentElement?.getAttribute('data-side')).toBe('other')
   })
 
-  it('renders an AI room line', () => {
-    render(<MessageView
-      t={t}
-      node={messageNode({ actorId: 'model-a', name: 'A', kind: 'ai', text: 'reply' })}
-      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
-    /> as never)
-    const row = screen.getByRole('group', { name: 'Room message from A' })
-    expect(row.getAttribute('data-kind')).toBe('ai')
-    expect(row.parentElement?.getAttribute('data-side')).toBe('ai')
-    expect(row.textContent).toContain('This answer is from A')
+  it('renders an AI room line with Markdown formatting while keeping human lines plain text', () => {
+    const markdown = [
+      '## 你要做什么？',
+      '',
+      '> 让 AI 帮你**读飞书文档**。',
+      '',
+      '| 序号 | 说明 |',
+      '| --- | --- |',
+      '| 1 | `GET /doc` |',
+      '',
+      '```',
+      'app_id = ?',
+      '```',
+    ].join('\n')
+    render(<>
+      <MessageView
+        t={t}
+        node={messageNode({ actorId: 'model-a', name: 'A', kind: 'ai', text: markdown })}
+        useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      />
+      <MessageView
+        t={t}
+        node={messageNode({ actorId: 'alice', name: 'Alice', kind: 'human', text: '## literal **text**' })}
+        useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      />
+    </> as never)
+    const aiRow = screen.getByRole('group', { name: 'Room message from A' })
+    expect(aiRow.getAttribute('data-kind')).toBe('ai')
+    expect(aiRow.parentElement?.getAttribute('data-side')).toBe('ai')
+    expect(aiRow.textContent).toContain('This answer is from A')
+    expect(aiRow.querySelector('h2')?.textContent).toBe('你要做什么？')
+    expect(aiRow.querySelector('blockquote strong')?.textContent).toBe('读飞书文档')
+    expect(aiRow.querySelector('table tbody td code')?.textContent).toBe('GET /doc')
+    expect(aiRow.querySelector('pre')?.textContent).toContain('app_id = ?')
+
+    const humanRow = screen.getByRole('group', { name: 'Room message from Alice' })
+    expect(humanRow.querySelector('h2')).toBeNull()
+    expect(humanRow.querySelector('strong')).toBeNull()
+    expect(humanRow.textContent).toContain('## literal **text**')
   })
 
   it('renders a thinking row for an invoked model', () => {

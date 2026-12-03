@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-experimental-api-identity/remote'
 import type { IdentityAccountView } from '@deepseek-ai/dsh-experimental-api-identity/types'
-import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import type { TypertRemoteContribution, TypertResourceKind } from '@deepseek-ai/dsh-typert-protocol'
 import { AccountChip, type AccountChipInjected } from './AccountChip.tsx'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type IdentityUiKey } from './locales.ts'
 import { IdentitySessionStore } from './session.ts'
@@ -18,6 +18,15 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Client snapshot of the Host signed-in local account. */
     identitySession: IdentitySessionStore
+  }
+
+  interface Events {
+    /**
+     * One resource kind's granted entries changed in the calling Peer's access snapshot.
+     * @mode emit
+     * @param kind - declared Typert resource kind whose grants changed.
+     */
+    'remote-access/resources-changed'(kind: TypertResourceKind): void
   }
 }
 
@@ -142,24 +151,61 @@ function registerIdentityUi(ctx: ClientContext): void {
       }
     }, 'client-ui-identity: access sync')
   })
+  let pendingWorkspaceRefresh = false
+  let pendingSessionRefresh = false
+  const scheduleWorkspaceRefresh = (): void => {
+    if (pendingWorkspaceRefresh) return
+    pendingWorkspaceRefresh = true
+    queueMicrotask(() => {
+      pendingWorkspaceRefresh = false
+      // The Host filters the Workspace baseline by the caller's current grants,
+      // so account changes and live grant updates refetch it.
+      ctx.get('workspaces')?.refreshList()
+    })
+  }
+  const scheduleSessionRefresh = (): void => {
+    if (pendingSessionRefresh) return
+    pendingSessionRefresh = true
+    queueMicrotask(() => {
+      pendingSessionRefresh = false
+      const sessions = ctx.get('sessions')
+      if (sessions === undefined) return
+      void sessions.refresh().catch((listError: unknown) => {
+        void listError
+      })
+    })
+  }
   ctx.effect(() => {
     let accountId = session.getSnapshot().current?.id
-    return session.subscribe(() => {
+    const unsubscribe = session.subscribe(() => {
       const next = session.getSnapshot().current?.id
       if (next === accountId) return
       accountId = next
-      queueMicrotask(() => {
-        // The Host filters the Workspace baseline by the caller's account,
-        // so a sign-in on a fresh browser must refetch it like the Session
-        // list; without this the sidebar keeps the pre-login empty list.
-        ctx.get('workspaces')?.refreshList()
-        const sessions = ctx.get('sessions')
-        if (sessions === undefined) return
-        void sessions.refresh().catch((listError: unknown) => {
-          void listError
-        })
-      })
+      scheduleWorkspaceRefresh()
+      scheduleSessionRefresh()
     })
+    const offResources = ctx.on('remote-access/resources-changed', (kind) => {
+      if (session.getSnapshot().current === undefined) return
+      switch (kind) {
+        case 'workspace':
+          scheduleWorkspaceRefresh()
+          break
+        case 'session':
+          // `workspace/follow` filters each Workspace's `sessionIds` by Session
+          // grants, so newly admitted Sessions also need a fresh Workspace
+          // baseline to avoid flashing in the ungrouped bucket.
+          scheduleWorkspaceRefresh()
+          scheduleSessionRefresh()
+          break
+        default:
+          // Other resource kinds do not govern the sidebar Session or Workspace lists.
+          break
+      }
+    })
+    return () => {
+      offResources()
+      unsubscribe()
+    }
   }, 'client-ui-identity: session list')
   ctx.slots.inject(
     'sidebar.account',

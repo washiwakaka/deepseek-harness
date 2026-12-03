@@ -23,6 +23,8 @@ const REMOTE: TypertRemoteContribution = { package: '@deepseek-ai/dsh-experiment
 function stubSessions(overrides: {
   getSnapshot?: () => unknown
   subscribe?: (listener: () => void) => () => void
+  scope?: (sessionId: SessionId) => unknown
+  binding?: (sessionId: SessionId) => unknown
 } = {}) {
   return {
     list: {
@@ -34,10 +36,46 @@ function stubSessions(overrides: {
       })),
       subscribe: overrides.subscribe ?? (() => () => {}),
     },
+    ...(overrides.scope !== undefined ? { scope: overrides.scope } : {}),
+    ...(overrides.binding !== undefined ? { binding: overrides.binding } : {}),
   }
 }
 
-async function bench() {
+interface BenchOptions {
+  occupantsBySession?: Record<string, readonly string[]>
+  byId?: Record<string, unknown>
+  scope?: (sessionId: SessionId) => unknown
+  binding?: (sessionId: SessionId) => unknown
+  modelDirectories?: {
+    directoryFor: (sessionId: SessionId) => {
+      store: {
+        getSnapshot: () => {
+          status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
+          current: { provider: string; model: string } | null
+          routable: boolean | null
+        }
+      }
+      load: () => Promise<{
+        status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
+        current: { provider: string; model: string } | null
+        routable: boolean | null
+      }>
+      select: (selection: { provider: string; model: string }) => Promise<
+        { ok: true; value: undefined } | { ok: false; error: Error }
+      >
+    }
+  }
+  workspaces?: {
+    list: {
+      getSnapshot: () => {
+        items: readonly { workspaceId: string; title: string; path: string; sessionIds: readonly string[] }[]
+      }
+      subscribe: (listener: () => void) => () => void
+    }
+  }
+}
+
+async function bench(options: BenchOptions = {}) {
   const ctx = new Context()
   const unmount = vi.fn(async () => {})
   class Remote extends Service {
@@ -138,7 +176,28 @@ async function bench() {
   })
   ctx.provide('locale', new LocaleRuntime(ctx))
   ctx.provide('uiWorkspace', { openSession, filterSessions, startSession, clearSession })
-  ctx.provide('sessions', stubSessions())
+  const projectionsBySession = Object.fromEntries(
+    Object.entries(options.occupantsBySession ?? {}).map(([sessionId, occupants]) => [
+      sessionId,
+      { phase: 'ready' as const, values: { collaboration: { occupants } } },
+    ]),
+  )
+  ctx.provide('sessions', stubSessions({
+    getSnapshot: () => ({
+      ids: [...new Set([...Object.keys(projectionsBySession), ...Object.keys(options.byId ?? {})])],
+      byId: options.byId ?? {},
+      phase: 'ready' as const,
+      projectionsBySession,
+    }),
+    ...(options.scope !== undefined ? { scope: options.scope } : {}),
+    ...(options.binding !== undefined ? { binding: options.binding } : {}),
+  }))
+  if (options.modelDirectories !== undefined) {
+    ctx.provide('modelDirectories' as never, options.modelDirectories as never)
+  }
+  if (options.workspaces !== undefined) {
+    ctx.provide('workspaces' as never, options.workspaces as never)
+  }
   ctx.provide('inputTriggers', {
     registerSource: (source: InputTriggerSource) => {
       mentionSource = source
@@ -264,7 +323,22 @@ describe('collaboration-room browser plugin', () => {
       text: '@Qwen-Plus look',
       mentions: ['qwen-token-plan/qwen-plus'],
     })
-    const plainRoomPost = await b.ctx.serial('conversation/before-send', {
+    // Solo creator plain text passes through to the main Agent directly.
+    const soloPlain = await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'plain hello',
+      draft: 'plain hello',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
+    expect(soloPlain).toBeUndefined()
+    expect(b.postMessage).toHaveBeenCalledTimes(1)
+    await b.dispose()
+
+    // Once another human is in the room, plain text posts as human room chat.
+    const multi = await bench({ occupantsBySession: { 'sess-1': ['alice', 'bob'] } })
+    const plainRoomPost = await multi.ctx.serial('conversation/before-send', {
       sessionId: 'sess-1',
       text: 'plain hello',
       draft: 'plain hello',
@@ -273,11 +347,11 @@ describe('collaboration-room browser plugin', () => {
       mode: 'queue',
     } as never)
     expect(plainRoomPost).toEqual({ kind: 'success' })
-    expect(b.postMessage).toHaveBeenLastCalledWith('sess-1', {
+    expect(multi.postMessage).toHaveBeenLastCalledWith('sess-1', {
       actorId: 'alice',
       text: 'plain hello',
     })
-    await b.dispose()
+    await multi.dispose()
   })
 
   it('passes attachments, remembered branches, and blank drafts through before-send', async () => {
@@ -294,13 +368,11 @@ describe('collaboration-room browser plugin', () => {
       kind: 'error',
       text: 'Attachments are not supported in collaboration room posts yet — remove attachments to send.',
     })
+    // Solo creator plain text with attachments passes straight through to the main Agent.
     await expect(send({
       sessionId: 'sess-1', text: 'plain with image', draft: 'plain with image',
       occurrences: [], attachmentCount: 2, mode: 'queue',
-    })).resolves.toEqual({
-      kind: 'error',
-      text: 'Attachments are not supported in collaboration room posts yet — remove attachments to send.',
-    })
+    })).resolves.toBeUndefined()
     expect(b.postMessage).not.toHaveBeenCalled()
     await expect(send({ ...withChip, attachmentCount: 0, draft: '   ', text: '   ' })).resolves.toBeUndefined()
     expect(b.postMessage).not.toHaveBeenCalled()
@@ -1053,7 +1125,7 @@ describe('collaboration-room browser plugin', () => {
   })
 
   it('posts the draft as the first human occupant on the current Session', async () => {
-    const b = await bench()
+    const b = await bench({ occupantsBySession: { 'sess-1': ['alice', 'bob'] } })
     const entry = b.ctx.slots.entries('conversation.input.right')
       .find(candidate => candidate.component === RoomPostButton)
     const injected = entry?.inject?.('sess-1' as SessionId as never) as {
@@ -1070,14 +1142,14 @@ describe('collaboration-room browser plugin', () => {
     })
     await injected.publish()
     expect(b.publish).toHaveBeenCalledWith('sess-1', 'alice', undefined, undefined)
-    await b.ctx.serial('conversation/before-send', {
+    await expect(b.ctx.serial('conversation/before-send', {
       sessionId: 'sess-1',
       text: 'hello room',
       draft: 'hello room',
       occurrences: [],
       attachmentCount: 0,
       mode: 'queue',
-    } as never)
+    } as never)).resolves.toEqual({ kind: 'success' })
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', { actorId: 'alice', text: 'hello room' })
     const source = b.mentionSource()
     await vi.waitFor(async () => {
@@ -1105,14 +1177,14 @@ describe('collaboration-room browser plugin', () => {
       action: 'pick',
       span: { start: 0, end: 1, draftRev: 1 },
     })
-    await b.ctx.serial('conversation/before-send', {
+    await expect(b.ctx.serial('conversation/before-send', {
       sessionId: 'sess-1',
       text: 'still a room line',
       draft: 'still a room line',
       occurrences: [],
       attachmentCount: 0,
       mode: 'queue',
-    } as never)
+    } as never)).resolves.toEqual({ kind: 'success' })
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', { actorId: 'alice', text: 'still a room line' })
     await b.ctx.serial('conversation/before-send', {
       sessionId: 'sess-1',
@@ -1239,7 +1311,7 @@ describe('collaboration-room browser plugin', () => {
   })
 
   it('surfaces a refused post as an error outcome from before-send', async () => {
-    const b = await bench()
+    const b = await bench({ occupantsBySession: { 'sess-1': ['alice', 'bob'] } })
     b.postMessage.mockResolvedValueOnce({
       ok: false as const,
       error: new RemoteError('collaboration/failed', 'flush failed', { reason: 'flush failed' }),
@@ -1579,5 +1651,357 @@ describe('collaboration-room browser plugin', () => {
     pushIdentity({})
     expect(clearSession).toHaveBeenCalled()
     await fiber.dispose()
+  })
+
+  it('routes creator @mainModel direct via modelDirectories, branches other models and custom workspaces, and keeps invited members on branches', async () => {
+    let dirState: {
+      status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
+      current: { provider: string; model: string } | null
+      routable: boolean | null
+    } = { status: 'idle', current: null, routable: null }
+    const load = vi.fn(async () => {
+      dirState = { status: 'ready', current: { provider: 'qwen-token-plan', model: 'qwen-plus' }, routable: true }
+      return dirState
+    })
+    const select = vi.fn(async (selection: { provider: string; model: string }) => {
+      dirState = { status: 'ready', current: selection, routable: true }
+      return { ok: true as const, value: undefined }
+    })
+    const workspaces = {
+      list: {
+        getSnapshot: () => ({
+          items: [
+            { workspaceId: 'ws-a', title: 'Alpha', path: '/repos/alpha', sessionIds: ['sess-1'] },
+            { workspaceId: 'ws-b', title: 'Beta', path: '/repos/beta', sessionIds: [] },
+          ],
+        }),
+        subscribe: () => () => {},
+      },
+    }
+    const b = await bench({
+      occupantsBySession: { 'sess-1': ['alice', 'bob'] },
+      byId: {
+        'sess-sub': { id: 'sess-sub', origin: 'subagent', retainedBy: {} },
+        'sess-child': { id: 'sess-child', parentId: 'sess-1', retainedBy: {} },
+      },
+      scope: () => ({}),
+      binding: () => ({
+        session: { projections: { faceOf: () => ({ getSnapshot: () => undefined }) } },
+      }),
+      modelDirectories: {
+        directoryFor: () => ({
+          store: { getSnapshot: () => dirState },
+          load,
+          select,
+        }),
+      },
+      workspaces,
+    })
+    const badgeEntry = b.ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)
+    const injected = badgeEntry?.inject?.() as {
+      hooks: {
+        actors: {
+          getSnapshot: () => { selectedHumanId: string | undefined; mentionModels: readonly { id: string }[] }
+          selectWorkspace: (workspaceId: string | undefined) => void
+        }
+      }
+      selectHuman: (id: string) => void
+    }
+    await vi.waitFor(() => {
+      expect(injected.hooks.actors.getSnapshot().mentionModels.some(m => m.id === 'qwen-token-plan/qwen-plus')).toBe(true)
+    })
+    const send = (request: Record<string, unknown>) => b.ctx.serial('conversation/before-send', request as never)
+
+    // Creator @mainModel in multi-human room triggers lazy load() and passes straight through (direct reply).
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus summarize',
+      draft: '@Qwen-Plus summarize',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 1,
+      mode: 'queue',
+    })).resolves.toBeUndefined()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(b.postMessage).not.toHaveBeenCalled()
+
+    // Creator @otherModel in multi-human room branches via postMessage.
+    dirState = { status: 'ready', current: { provider: 'deepseek-official', model: 'deepseek-chat' }, routable: true }
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus compare',
+      draft: '@Qwen-Plus compare',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toEqual({ kind: 'success' })
+    expect(b.postMessage).toHaveBeenCalledWith('sess-1', {
+      actorId: 'alice',
+      text: '@Qwen-Plus compare',
+      mentions: ['qwen-token-plan/qwen-plus'],
+    })
+
+    // Creator plain text with attachment in multi-human room posts to room -> rejects attachment.
+    await expect(send({
+      sessionId: 'sess-1',
+      text: 'plain chat',
+      draft: 'plain chat',
+      occurrences: [],
+      attachmentCount: 1,
+      mode: 'queue',
+    })).resolves.toEqual({
+      kind: 'error',
+      text: 'Attachments are not supported in collaboration room posts yet — remove attachments to send.',
+    })
+
+    // Creator @mainModel with a custom target Workspace branches instead of replying directly.
+    dirState = { status: 'ready', current: { provider: 'qwen-token-plan', model: 'qwen-plus' }, routable: true }
+    injected.hooks.actors.selectWorkspace('ws-b')
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus inspect beta',
+      draft: '@Qwen-Plus inspect beta',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toEqual({ kind: 'success' })
+    expect(b.postMessage).toHaveBeenLastCalledWith('sess-1', {
+      actorId: 'alice',
+      text: '@Qwen-Plus inspect beta',
+      mentions: ['qwen-token-plan/qwen-plus'],
+      workspaceId: 'ws-b',
+    })
+
+    // Mention menu reflects custom target workspace (all models open a branch).
+    const source = b.mentionSource()!
+    const customWsItems = await source.candidates({ sessionId: 'sess-1' as SessionId }, {
+      query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal,
+    })
+    expect(customWsItems.filter(item => item.section === 'Models').map(item => item.description)).toEqual([
+      'Opens a branch',
+    ])
+
+    // Clearing target workspace back to room default restores main model pinning and label.
+    injected.hooks.actors.selectWorkspace(undefined)
+    const defaultWsItems = await source.candidates({ sessionId: 'sess-1' as SessionId }, {
+      query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal,
+    })
+    expect(defaultWsItems.filter(item => item.section === 'Models').map(item => ({
+      name: item.name,
+      description: item.description,
+    }))).toEqual([
+      { name: 'Qwen-Plus', description: 'Room model · replies here' },
+    ])
+
+    // Subagent session gets no mention context override and passes before-send straight through.
+    const subagentItems = await source.candidates(
+      { sessionId: 'sess-sub' as SessionId },
+      { query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal },
+    )
+    expect(subagentItems.filter(item => item.section === 'Models').map(item => item.description)).toEqual([undefined])
+    await expect(send({
+      sessionId: 'sess-sub',
+      text: 'subagent turn',
+      draft: 'subagent turn',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toBeUndefined()
+
+    // Signed-out / empty human roster gets no mention context override.
+    const emptyCtx = b.ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)?.inject?.() as {
+      hooks: { actors: { set: (actors: readonly { id: string; kind: 'human' | 'ai'; name: string }[]) => void } }
+    }
+    emptyCtx.hooks.actors.set([])
+    const signedOutItems = await source.candidates({ sessionId: 'sess-1' as SessionId }, {
+      query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal,
+    })
+    expect(signedOutItems.map(item => ({ name: item.name, description: item.description }))).toEqual([
+      { name: 'Qwen-Plus', description: undefined },
+    ])
+    emptyCtx.hooks.actors.set([
+      { id: 'alice', kind: 'human', name: 'Alice' },
+      { id: 'bob', kind: 'human', name: 'Bob' },
+    ])
+
+    // Branch session (via parentId) tags models as Opens a branch.
+    const branchItems = await source.candidates({ sessionId: 'sess-child' as SessionId }, {
+      query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal,
+    })
+    expect(branchItems.filter(item => item.section === 'Models').map(item => item.description)).toEqual([
+      'Opens a branch',
+    ])
+
+    // Switching to invited member bob: @mainModel branches instead of prompting alice's main Agent.
+    injected.selectHuman('bob')
+    await vi.waitFor(() => {
+      expect(injected.hooks.actors.getSnapshot().mentionModels.some(m => m.id === 'deepseek-official/deepseek-chat')).toBe(true)
+    })
+    dirState = { status: 'ready', current: { provider: 'deepseek-official', model: 'deepseek-chat' }, routable: true }
+    const bobMenuItems = await source.candidates({ sessionId: 'sess-1' as SessionId }, {
+      query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal,
+    })
+    expect(bobMenuItems.filter(item => item.section === 'Models').map(item => item.description)).toEqual([
+      'Opens a branch',
+    ])
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@DeepSeek Chat check',
+      draft: '@DeepSeek Chat check',
+      occurrences: [{ source: 'models', ref: 'deepseek-official/deepseek-chat' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toEqual({ kind: 'success' })
+    expect(b.postMessage).toHaveBeenLastCalledWith('sess-1', {
+      actorId: 'bob',
+      text: '@DeepSeek Chat check',
+      mentions: ['deepseek-official/deepseek-chat'],
+    })
+
+    // Error directory status treats main model as unknown (no direct-reply menu override).
+    injected.selectHuman('alice')
+    await vi.waitFor(() => {
+      expect(injected.hooks.actors.getSnapshot().mentionModels.some(m => m.id === 'qwen-token-plan/qwen-plus')).toBe(true)
+    })
+    dirState = { status: 'error', current: null, routable: null }
+    const errorStatusItems = await source.candidates({ sessionId: 'sess-1' as SessionId }, {
+      query: '', quoted: false, position: 'inline', drilled: false, signal: new AbortController().signal,
+    })
+    expect(errorStatusItems.filter(item => item.section === 'Models').map(item => item.description)).toEqual([
+      undefined,
+    ])
+    await b.dispose()
+  })
+
+  it('auto-selects a single mentioned model when the room has no routable main model and reports select failures', async () => {
+    let dirState: {
+      status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
+      current: { provider: string; model: string } | null
+      routable: boolean | null
+    } = { status: 'ready', current: { provider: 'dead-provider', model: 'dead-model' }, routable: false }
+    const select = vi.fn(async (selection: { provider: string; model: string }): Promise<
+      { ok: true; value: undefined } | { ok: false; error: Error }
+    > => {
+      dirState = { status: 'ready', current: selection, routable: true }
+      return { ok: true, value: undefined }
+    })
+    const b = await bench({
+      scope: () => ({}),
+      binding: () => ({
+        session: { projections: { faceOf: () => ({ getSnapshot: () => undefined }) } },
+      }),
+      modelDirectories: {
+        directoryFor: () => ({
+          store: { getSnapshot: () => dirState },
+          load: async () => dirState,
+          select,
+        }),
+      },
+    })
+    const badgeEntry = b.ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)
+    const injected = badgeEntry?.inject?.() as {
+      hooks: { actors: { getSnapshot: () => { mentionModels: readonly { id: string }[] } } }
+    }
+    await vi.waitFor(() => {
+      expect(injected.hooks.actors.getSnapshot().mentionModels.some(m => m.id === 'qwen-token-plan/qwen-plus')).toBe(true)
+    })
+    const send = (request: Record<string, unknown>) => b.ctx.serial('conversation/before-send', request as never)
+
+    // Non-routable current model -> treated as no active main model -> selectModel then direct reply.
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus start',
+      draft: '@Qwen-Plus start',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toBeUndefined()
+    expect(select).toHaveBeenCalledWith({ provider: 'qwen-token-plan', model: 'qwen-plus' })
+    expect(b.postMessage).not.toHaveBeenCalled()
+
+    // Select failure returns error outcome from before-send.
+    dirState = { status: 'ready', current: null, routable: false }
+    select.mockResolvedValueOnce({
+      ok: false,
+      error: new RemoteError('session/model-unavailable', 'provider disabled', {
+        provider: 'qwen-token-plan',
+        model: 'qwen-plus',
+      }),
+    })
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus retry',
+      draft: '@Qwen-Plus retry',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toEqual({ kind: 'error', text: 'provider disabled' })
+    await b.dispose()
+  })
+
+  it('falls back to the modelSelection projection when modelDirectories is absent', async () => {
+    let modelSelectionSnapshot: {
+      next?: { provider: string; model: string }
+      lastUsed?: { provider: string; model: string }
+    } | undefined = {
+      next: { provider: 'qwen-token-plan', model: 'qwen-plus' },
+    }
+    const b = await bench({
+      occupantsBySession: { 'sess-1': ['alice', 'bob'] },
+      binding: () => ({
+        session: {
+          projections: {
+            faceOf: () => ({ getSnapshot: () => modelSelectionSnapshot }),
+          },
+        },
+      }),
+    })
+    const badgeEntry = b.ctx.slots.entries('conversation.header.leading')
+      .find(entry => entry.component === RoomBadge)
+    const injected = badgeEntry?.inject?.() as {
+      hooks: { actors: { getSnapshot: () => { mentionModels: readonly { id: string }[] } } }
+    }
+    await vi.waitFor(() => {
+      expect(injected.hooks.actors.getSnapshot().mentionModels.some(m => m.id === 'qwen-token-plan/qwen-plus')).toBe(true)
+    })
+    const send = (request: Record<string, unknown>) => b.ctx.serial('conversation/before-send', request as never)
+
+    // Matching next projection model -> direct reply.
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus check',
+      draft: '@Qwen-Plus check',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toBeUndefined()
+    expect(b.postMessage).not.toHaveBeenCalled()
+
+    // Fallback to lastUsed projection model -> direct reply.
+    modelSelectionSnapshot = { lastUsed: { provider: 'qwen-token-plan', model: 'qwen-plus' } }
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus check lastUsed',
+      draft: '@Qwen-Plus check lastUsed',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toBeUndefined()
+    expect(b.postMessage).not.toHaveBeenCalled()
+
+    // Unset projection without modelDirectories -> falls back safely to room-post.
+    modelSelectionSnapshot = {}
+    await expect(send({
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus unset',
+      draft: '@Qwen-Plus unset',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    })).resolves.toEqual({ kind: 'success' })
+    expect(b.postMessage).toHaveBeenCalledTimes(1)
+    await b.dispose()
   })
 })

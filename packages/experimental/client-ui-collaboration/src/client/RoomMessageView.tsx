@@ -1,4 +1,5 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
+import { MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -99,6 +100,18 @@ export const RoomMessageView = memo(function RoomMessageView({
   const selectedHumanId = useActors(snapshot => snapshot.selectedHumanId)
   const sessions = useRoomSessions(state => state)
   const workspaces = useWorkspaceList(snapshot => snapshot)
+  const markdownLabels = useMemo<MarkdownLabels>(() => ({
+    code: {
+      copyLabel: t('copy'),
+      copiedLabel: t('copied'),
+      toolbarLabels: {
+        codeLabel: t('codeBlock.title'),
+        wrapLabel: t('codeBlock.wrap'),
+        unwrapLabel: t('codeBlock.unwrap'),
+      },
+    },
+    footnotes: t('markdown.footnotes'),
+  }), [t])
   const side = roomMessageSide(node.data.kind, node.data.actorId, selectedHumanId)
   const initial = [...node.data.name.trim()][0] ?? ''
   const branches = openSession === undefined
@@ -120,7 +133,13 @@ export const RoomMessageView = memo(function RoomMessageView({
           {node.data.kind === 'ai' ? <span className={css.badge}>{t('message.ai')}</span> : null}
         </div>
         <div className={css.bubble}>
-          <div className={css.text}>{node.data.text}</div>
+          {node.data.kind === 'ai' ? (
+            <div className={css.markdown}>
+              <MarkdownText text={node.data.text} labels={markdownLabels} />
+            </div>
+          ) : (
+            <div className={css.text}>{node.data.text}</div>
+          )}
           {node.data.kind === 'ai' ? (
             <div className={css.from}>{t('message.from', { name: node.data.name })}</div>
           ) : null}

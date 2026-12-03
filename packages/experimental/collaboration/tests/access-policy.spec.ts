@@ -43,6 +43,7 @@ function allows(
   policy: ReturnType<typeof createLocalIdentityAccessPolicy>,
   principal: typeof ALICE,
   action: 'session/list' | 'session/follow' | 'session/prompt' | 'session/create'
+    | 'workspace/follow'
     | 'collaboration/claimRoom' | 'collaboration/postMessage' | 'collaboration/postBranchMessage'
     | 'collaboration/setBranchWorkspace',
   resource: { readonly kind: 'session'; readonly id: SessionId }
@@ -106,7 +107,11 @@ describe('local-identity session access policy', () => {
     listedSessions: () => [ROOM, BOB_ROOM, LEGACY_ROOM, BLANK, ALICE_CHILD, BOB_CHILD, LEGACY_CHILD],
     occupancy: occupancy(rooms),
     fullGlobalActions: () => ['settings/describe', 'credentials/describe', 'dynamicCordisRunner/inventory'] as const,
-    listedWorkspaces: () => ['ws-1' as never],
+    listedWorkspaces: () => [
+      { id: WorkspaceId('ws-1'), sessionIds: [ROOM], ownerIds: ['ws-user'] },
+      { id: WorkspaceId('ws-bob'), sessionIds: [BOB_ROOM] },
+      { id: WorkspaceId('ws-admin-only'), sessionIds: [] },
+    ],
   }
   const policy = createLocalIdentityAccessPolicy(facts)
 
@@ -368,8 +373,16 @@ describe('local-identity session access policy', () => {
       'workspace/create',
     ]))
     expect(allows(policy, ALICE, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
+    expect(allows(policy, ALICE, 'session/create', { kind: 'workspace', id: 'ws-bob' })).toBe(false)
+    expect(allows(policy, ALICE, 'session/create', { kind: 'workspace', id: 'ws-admin-only' })).toBe(false)
+    expect(actionsOf(policy, ALICE, 'workspace', 'ws-bob')).toEqual([])
+    expect(actionsOf(policy, ALICE, 'workspace', 'ws-admin-only')).toEqual([])
+    expect(allows(policy, BOB, 'session/create', { kind: 'workspace', id: 'ws-bob' })).toBe(true)
+    expect(allows(policy, BOB, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(false)
     expect(allows(policy, ADMIN, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
+    expect(allows(policy, ADMIN, 'session/create', { kind: 'workspace', id: 'ws-admin-only' })).toBe(true)
     expect(allows(policy, SEED, 'session/create', { kind: 'workspace', id: 'ws-1' })).toBe(true)
+    expect(allows(policy, SEED, 'session/create', { kind: 'workspace', id: 'ws-admin-only' })).toBe(true)
     expect(actionsOf(policy, ALICE, 'workspace', 'ws-1')).toEqual(expect.arrayContaining([
       'session/create',
       'workspace/follow',
@@ -394,6 +407,8 @@ describe('local-identity session access policy', () => {
       'workspaceFiles/list',
       'directoryPicker/pick',
     ]))
+    expect(actionsOf(policy, WORKSPACE, 'workspace', 'ws-bob')).toEqual([])
+    expect(actionsOf(policy, WORKSPACE, 'workspace', 'ws-admin-only')).toEqual([])
     expect(actionsOf(policy, SEED, 'workspace', 'ws-1')).toEqual(expect.arrayContaining([
       'session/create',
       'workspace/follow',
@@ -449,19 +464,25 @@ describe('local-identity session access policy', () => {
     expect(allows(policy, ADMIN, 'session/prompt', { kind: 'session', id: BOB_CHILD })).toBe(false)
   })
 
-  it('allows cross-workspace branch posts and directory switches only on listed Workspaces', () => {
+  it('allows cross-workspace branch posts and directory switches only on visible Workspaces', () => {
     const listed = WorkspaceId('ws-frontend')
+    const hidden = WorkspaceId('ws-admin-private')
     const unlisted = WorkspaceId('ws-secret')
     const withWorkspaces = createLocalIdentityAccessPolicy({
       accountForBrowserSession: id => ({
         [ALICE.browserSessionId]: { id: 'alice', admin: false },
         [ADMIN.browserSessionId]: { id: 'admin', admin: true },
       }[id]),
-      listedSessions: () => [ROOM, ALICE_CHILD],
+      listedSessions: () => [ROOM, ALICE_CHILD, BOB_ROOM],
       occupancy: id => id === ROOM
         ? { occupants: ['alice', 'bob'], children: { 'alice::m1': ALICE_CHILD }, childOwners: { [ALICE_CHILD]: 'alice' } }
-        : undefined,
-      listedWorkspaces: () => [listed],
+        : id === BOB_ROOM
+          ? { occupants: ['bob'], children: {}, childOwners: {} }
+          : undefined,
+      listedWorkspaces: () => [
+        { id: listed, sessionIds: [ROOM] },
+        { id: hidden, sessionIds: [BOB_ROOM] },
+      ],
     })
     for (const action of [
       'collaboration/postMessage',
@@ -469,6 +490,7 @@ describe('local-identity session access policy', () => {
       'collaboration/setBranchWorkspace',
     ] as const) {
       expect(allows(withWorkspaces, ALICE, action, { kind: 'workspace', id: listed })).toBe(true)
+      expect(allows(withWorkspaces, ALICE, action, { kind: 'workspace', id: hidden })).toBe(false)
       expect(allows(withWorkspaces, ALICE, action, { kind: 'workspace', id: unlisted })).toBe(false)
     }
     expect(allows(withWorkspaces, ALICE, 'collaboration/setBranchWorkspace', { kind: 'session', id: ALICE_CHILD })).toBe(true)
@@ -491,6 +513,63 @@ describe('local-identity session access policy', () => {
     expect(allows(historicalPolicy, ALICE, 'collaboration/postMessage', { kind: 'session', id: emptied })).toBe(false)
     expect(allows(historicalPolicy, ADMIN, 'collaboration/claimRoom', { kind: 'session', id: emptied })).toBe(false)
     expect(allows(historicalPolicy, ADMIN, 'session/follow', { kind: 'session', id: emptied })).toBe(true)
+  })
+
+  it('does not let untouched blank single-occupant drafts reveal an otherwise private Workspace', () => {
+    const privateWs = WorkspaceId('ws-admin-only')
+    const visibleWs = WorkspaceId('ws-alice-visible')
+    const staleDraft = SessionId('room-alice-stale-draft')
+    const unclaimedPrivate = SessionId('room-unclaimed-private')
+    const activeRoom = SessionId('room-alice-active')
+    const visibleDraft = SessionId('room-alice-visible-draft')
+    const detachedDraft = SessionId('room-alice-detached-draft')
+    const draftPolicy = createLocalIdentityAccessPolicy({
+      accountForBrowserSession: id => ({
+        [ALICE.browserSessionId]: { id: 'alice', admin: false },
+        [ADMIN.browserSessionId]: { id: 'admin', admin: true },
+      }[id]),
+      listedSessions: () => [
+        staleDraft,
+        unclaimedPrivate,
+        activeRoom,
+        visibleDraft,
+        detachedDraft,
+        BOB_ROOM,
+      ],
+      occupancy: (id) => {
+        switch (id) {
+          case staleDraft:
+            return { occupants: ['alice'], children: {}, childOwners: {}, root: true, everOccupied: true, hasActivity: false }
+          case unclaimedPrivate:
+            return { occupants: [], children: {}, childOwners: {}, root: true, hasActivity: false }
+          case activeRoom:
+            return { occupants: ['alice'], children: {}, childOwners: {}, root: true, everOccupied: true, hasActivity: true }
+          case visibleDraft:
+            return { occupants: ['alice'], children: {}, childOwners: {}, root: true, everOccupied: true, hasActivity: false }
+          case detachedDraft:
+            return { occupants: ['alice'], children: {}, childOwners: {}, root: true, everOccupied: true, hasActivity: false }
+          case BOB_ROOM:
+            return { occupants: ['bob'], children: {}, childOwners: {}, root: true, everOccupied: true, hasActivity: true }
+          default:
+            return undefined
+        }
+      },
+      listedWorkspaces: () => [
+        { id: privateWs, sessionIds: [BOB_ROOM, staleDraft, unclaimedPrivate] },
+        { id: visibleWs, sessionIds: [activeRoom, visibleDraft] },
+      ],
+    })
+    // Private Workspace stays hidden from Alice despite her stale blank draft and unclaimed room.
+    expect(allows(draftPolicy, ALICE, 'workspace/follow', { kind: 'workspace', id: privateWs })).toBe(false)
+    expect(allows(draftPolicy, ALICE, 'session/list', { kind: 'session', id: staleDraft })).toBe(false)
+    expect(allows(draftPolicy, ALICE, 'collaboration/claimRoom', { kind: 'session', id: unclaimedPrivate })).toBe(false)
+    // Visible Workspace remains accessible along with a fresh blank draft inside it and detached drafts.
+    expect(allows(draftPolicy, ALICE, 'workspace/follow', { kind: 'workspace', id: visibleWs })).toBe(true)
+    expect(allows(draftPolicy, ALICE, 'session/prompt', { kind: 'session', id: visibleDraft })).toBe(true)
+    expect(allows(draftPolicy, ALICE, 'session/prompt', { kind: 'session', id: detachedDraft })).toBe(true)
+    // Admins still see every Workspace and Session.
+    expect(allows(draftPolicy, ADMIN, 'workspace/follow', { kind: 'workspace', id: privateWs })).toBe(true)
+    expect(allows(draftPolicy, ADMIN, 'session/list', { kind: 'session', id: staleDraft })).toBe(true)
   })
 
   it('grants self-service password change to signed users and account/line lifecycle controls only to admins', () => {

@@ -441,6 +441,75 @@ describe('remote-access whenAccess', () => {
     await disposing
     await access.dispose()
   })
+
+  it('emits remote-access/resources-changed when resource grants change via increments or reconnect baselines', async () => {
+    const access = await mounted({
+      type: 'baseline',
+      owner: false,
+      grants: [{ resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow'] }],
+    })
+    const changed: string[] = []
+    access.ctx.on('remote-access/resources-changed', (kind) => { changed.push(kind) })
+
+    // Opening baseline with changed resource grants emits the changed kind.
+    access.stream().push({
+      type: 'baseline',
+      owner: false,
+      grants: [
+        { resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow'] },
+        { resource: { kind: 'test-desk', id: 'd-1' }, actions: ['workspace/follow'] },
+      ],
+    })
+    await vi.waitFor(() => { expect(changed).toEqual(['test-desk']) })
+
+    // Global updates do not emit resource changes; resource upsert/remove do.
+    access.stream().push({ type: 'upsert', grant: { resource: { kind: 'global' }, actions: ['session/list'] } })
+    access.stream().push({ type: 'remove', resource: { kind: 'global' } })
+    access.stream().push({ type: 'upsert', grant: { resource: { kind: 'test-desk', id: 'd-2' }, actions: ['workspace/follow'] } })
+    access.stream().push({ type: 'remove', resource: { kind: 'test-desk', id: 'd-2' } })
+    await vi.waitFor(() => { expect(changed).toEqual(['test-desk', 'test-desk', 'test-desk']) })
+    await access.dispose()
+
+    // Direct ClientAccessState.replace diffing covers unchanged, removed kind, count, id, and action diffs.
+    const state = new ClientAccessState({
+      type: 'baseline',
+      owner: false,
+      grants: [
+        { resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow'] },
+        { resource: { kind: 'test-desk', id: 'd-1' }, actions: ['workspace/follow'] },
+      ],
+    })
+    expect(state.replace({
+      type: 'baseline',
+      owner: false,
+      grants: [
+        { resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow'] },
+        { resource: { kind: 'test-desk', id: 'd-1' }, actions: ['workspace/follow'] },
+      ],
+    })).toEqual([])
+    expect(state.replace({
+      type: 'baseline',
+      owner: false,
+      grants: [
+        { resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow', 'session/prompt'] },
+        { resource: { kind: 'test-desk', id: 'd-2' }, actions: ['workspace/follow'] },
+      ],
+    })).toEqual(['test-shelf', 'test-desk'])
+    expect(state.replace({
+      type: 'baseline',
+      owner: false,
+      grants: [
+        { resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow', 'session/list'] },
+        { resource: { kind: 'test-desk', id: 'd-2' }, actions: ['workspace/follow'] },
+        { resource: { kind: 'test-desk', id: 'd-3' }, actions: ['workspace/follow'] },
+      ],
+    })).toEqual(['test-shelf', 'test-desk'])
+    expect(state.replace({
+      type: 'baseline',
+      owner: false,
+      grants: [{ resource: { kind: 'test-shelf', id: 's-1' }, actions: ['session/follow', 'session/list'] }],
+    })).toEqual(['test-desk'])
+  })
 })
 
 /** A hand-driven access answer that notifies synchronously. */

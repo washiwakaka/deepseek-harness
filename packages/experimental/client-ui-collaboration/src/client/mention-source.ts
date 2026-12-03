@@ -7,11 +7,20 @@ import type {
   InputTriggerSource,
 } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { CollaborationActorRow } from '@deepseek-ai/dsh-experimental-api-collaboration/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ActorRosterStore } from './actor-roster.ts'
 import type { CollaborationRoomKey } from './locales.ts'
 
 /** Menu group name; lower `order` lists this source above files and sessions. */
 export const MENTION_SOURCE_NAME = 'models'
+
+/** Per-session room-model hint used to sort and annotate `@` model candidates. */
+export interface MentionSessionContext {
+  /** True when the active human is the root room's creator targeting the room's own Workspace. */
+  readonly canDirectReply: boolean
+  /** Current routable `{provider}/{model}` of the room Session, if any. */
+  readonly mainModelId: string | undefined
+}
 
 /** Translate one collaboration-room dictionary key. */
 type Translate = (key: CollaborationRoomKey, params?: Record<string, unknown>) => string
@@ -26,27 +35,31 @@ interface MentionCandidate {
  * Registerable `@` source for room humans and Settings models this human may mention.
  * @param actors - live Host roster and mention list.
  * @param t - collaboration-room dictionary.
+ * @param contextForSession - optional per-session hint that pins the room's active main model and annotates direct vs branch reply.
  * @returns the source; picking a model records it as the next room-post mention.
  */
 export function collaborationMentionSource(
   actors: ActorRosterStore,
   t: Translate,
+  contextForSession?: (sessionId: SessionId) => MentionSessionContext | undefined,
 ): InputTriggerSource {
   return {
     trigger: '@',
     name: MENTION_SOURCE_NAME,
     order: -10,
     showGroupTitle: false,
-    async candidates(_session, { query, quoted, drilled, signal }) {
+    async candidates(session, { query, quoted, drilled, signal }) {
       if (quoted === true || drilled || signal.aborted) return []
       const snapshot = actors.getSnapshot()
+      const sessionContext = contextForSession?.(session.sessionId)
+      const models = prioritizeMainModel(snapshot.mentionModels, sessionContext)
       const rows: CollaborationActorRow[] = [
         ...snapshot.actors.filter(actor =>
           actor.kind === 'human' && actor.id !== snapshot.selectedHumanId),
-        ...snapshot.mentionModels,
+        ...models,
       ]
       return new TextSearchIndex(rows, actor => ({ fuzzy: [actor.name] })).search(query)
-        .map(actor => mentionCandidate(actor, t))
+        .map(actor => mentionCandidate(actor, t, sessionContext))
     },
     onPick({ candidate }) {
       const actor = parseMentionCandidate(candidate.value)
@@ -63,7 +76,7 @@ export function collaborationMentionSource(
     },
     codec: {
       clipboardText: ref => clipboardName(actors, ref),
-      serialize: ref => Promise.resolve(ref),
+      serialize: ref => Promise.resolve(clipboardName(actors, ref)),
     },
   }
 }
@@ -91,11 +104,40 @@ export function roomMentionIds(
   return ids
 }
 
-function mentionCandidate(actor: CollaborationActorRow, t: Translate): InputTriggerCandidate {
+function prioritizeMainModel(
+  models: readonly CollaborationActorRow[],
+  sessionContext: MentionSessionContext | undefined,
+): readonly CollaborationActorRow[] {
+  if (sessionContext?.canDirectReply !== true || sessionContext.mainModelId === undefined) return models
+  const main = models.find(actor => actor.id === sessionContext.mainModelId)
+  if (main === undefined || models[0] === main) return models
+  return [main, ...models.filter(actor => actor !== main)]
+}
+
+function modelDescription(
+  actor: CollaborationActorRow,
+  t: Translate,
+  sessionContext: MentionSessionContext | undefined,
+): string | undefined {
+  if (actor.kind !== 'ai' || sessionContext === undefined) return undefined
+  if (sessionContext.canDirectReply
+    && (sessionContext.mainModelId === undefined || actor.id === sessionContext.mainModelId)) {
+    return t('mention.roomModel')
+  }
+  return t('mention.branchModel')
+}
+
+function mentionCandidate(
+  actor: CollaborationActorRow,
+  t: Translate,
+  sessionContext: MentionSessionContext | undefined,
+): InputTriggerCandidate {
+  const description = modelDescription(actor, t, sessionContext)
   return {
     name: actor.name,
     icon: actor.kind === 'human' ? IconUserOutlineRegular : IconSparkleRegular,
     section: actor.kind === 'human' ? t('section.people') : t('section.models'),
+    ...description === undefined ? {} : { description },
     value: JSON.stringify({ id: actor.id, name: actor.name, kind: actor.kind }),
   }
 }

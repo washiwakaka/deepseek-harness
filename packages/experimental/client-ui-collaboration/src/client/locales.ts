@@ -42,6 +42,8 @@ export const zh = {
   'workspace.branchLabel': '工作区',
   'workspace.switchFailed': '切换工作区失败',
   'branch.open': '打开分支：{label}',
+  'mention.roomModel': '主模型 · 直接回答',
+  'mention.branchModel': '分叉回答',
 } satisfies Record<string, string>
 
 /** Collaboration-room locale key union. */
@@ -86,6 +88,8 @@ export const en = {
   'workspace.branchLabel': 'Workspace',
   'workspace.switchFailed': 'Could not switch workspace',
   'branch.open': 'Open branch: {label}',
+  'mention.roomModel': 'Room model · replies here',
+  'mention.branchModel': 'Opens a branch',
 } satisfies Record<CollaborationRoomKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -127,6 +131,8 @@ export const ja = {
   'workspace.branchLabel': 'ワークスペース',
   'workspace.switchFailed': 'ワークスペースを切り替えられませんでした',
   'branch.open': 'ブランチを開く：{label}',
+  'mention.roomModel': 'メインモデル · ここで回答',
+  'mention.branchModel': 'ブランチで回答',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish copy, checked against the English keys. */
@@ -168,6 +174,8 @@ export const es = {
   'workspace.branchLabel': 'Espacio',
   'workspace.switchFailed': 'No se pudo cambiar el espacio de trabajo',
   'branch.open': 'Abrir rama: {label}',
+  'mention.roomModel': 'Modelo principal · responde aquí',
+  'mention.branchModel': 'Abre una rama',
 } satisfies Record<keyof typeof en, string>
 
 /** French copy, checked against the English keys. */
@@ -209,6 +217,8 @@ export const fr = {
   'workspace.branchLabel': 'Espace',
   'workspace.switchFailed': "Impossible de changer d'espace de travail",
   'branch.open': 'Ouvrir la branche : {label}',
+  'mention.roomModel': 'Modèle principal · répond ici',
+  'mention.branchModel': 'Ouvre une branche',
 } satisfies Record<keyof typeof en, string>
 
 /** German copy, checked against the English keys. */
@@ -250,6 +260,8 @@ export const de = {
   'workspace.branchLabel': 'Arbeitsbereich',
   'workspace.switchFailed': 'Arbeitsbereich konnte nicht gewechselt werden',
   'branch.open': 'Zweig öffnen: {label}',
+  'mention.roomModel': 'Hauptmodell · antwortet hier',
+  'mention.branchModel': 'Öffnet einen Zweig',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian copy, checked against the English keys. */
@@ -291,6 +303,8 @@ export const ru = {
   'workspace.branchLabel': 'Область',
   'workspace.switchFailed': 'Не удалось переключить рабочую область',
   'branch.open': 'Открыть ветку: {label}',
+  'mention.roomModel': 'Основная модель · ответит здесь',
+  'mention.branchModel': 'Откроет ветку',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese copy, checked against the English keys. */
@@ -332,6 +346,8 @@ export const pt = {
   'workspace.branchLabel': 'Espaço',
   'workspace.switchFailed': 'Não foi possível alternar o espaço de trabalho',
   'branch.open': 'Abrir ramo: {label}',
+  'mention.roomModel': 'Modelo principal · responde aqui',
+  'mention.branchModel': 'Abre um ramo',
 } satisfies Record<keyof typeof en, string>
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {

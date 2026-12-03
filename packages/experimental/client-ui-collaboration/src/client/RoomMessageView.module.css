@@ -54,6 +54,10 @@
   align-items: flex-end;
 }
 
+.wrap[data-side='ai'] .row {
+  max-width: min(760px, calc(100% - 46px));
+}
+
 .head {
   display: flex;
   align-items: center;
@@ -96,10 +100,16 @@
   background: var(--dsw-alias-bg-overlay);
 }
 
-/* AI lines get their own tint so a model reply reads differently from a human's white card. */
+/* Published AI replies render structured Markdown (headings, tables, code
+   blocks), so keep an elevated neutral card with a subtle success-tinted
+   hairline rather than a saturated fill that clashes with code surfaces. */
 .wrap[data-side='ai'] .bubble {
-  border-color: transparent;
-  background: var(--dsw-alias-state-success-tertiary);
+  min-width: 0;
+  padding: 14px 18px;
+  border: none;
+  --dsw-elevation-stroke-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 30%, var(--dsw-alias-border-l3));
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-soft);
 }
 
 .text {
@@ -110,10 +120,15 @@
   overflow-wrap: anywhere;
 }
 
+.markdown {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+}
+
 .from {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   line-height: 18px;

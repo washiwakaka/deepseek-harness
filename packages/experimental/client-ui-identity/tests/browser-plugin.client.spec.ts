@@ -206,7 +206,45 @@ describe('identity browser plugin', () => {
       expect(refresh).toHaveBeenCalledTimes(2)
       expect(refreshList).toHaveBeenCalledTimes(2)
     })
+    // While signed out, live resource grant changes do not trigger refreshes.
+    b.ctx.emit('remote-access/resources-changed', 'workspace')
+    b.ctx.emit('remote-access/resources-changed', 'session')
+    await Promise.resolve()
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refreshList).toHaveBeenCalledTimes(2)
+
+    // While signed in, live workspace/session grant updates coalesce per microtask.
+    await injected.login('alice', 'password1')
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledTimes(3)
+      expect(refreshList).toHaveBeenCalledTimes(3)
+    })
+    b.ctx.emit('remote-access/resources-changed', 'workspace')
+    b.ctx.emit('remote-access/resources-changed', 'workspace')
+    b.ctx.emit('remote-access/resources-changed', 'session')
+    b.ctx.emit('remote-access/resources-changed', 'session')
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledTimes(4)
+      expect(refreshList).toHaveBeenCalledTimes(4)
+    })
+    // A session-only grant change also refreshes the Workspace list because
+    // `workspace/follow` filters each Workspace's `sessionIds` by Session grants.
+    b.ctx.emit('remote-access/resources-changed', 'session')
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledTimes(5)
+      expect(refreshList).toHaveBeenCalledTimes(5)
+    })
+    // Unrelated resource kinds are ignored; disposal removes the listener.
+    b.ctx.emit('remote-access/resources-changed', 'other' as never)
+    await Promise.resolve()
+    expect(refresh).toHaveBeenCalledTimes(5)
+    expect(refreshList).toHaveBeenCalledTimes(5)
     await dispose()
+    b.ctx.emit('remote-access/resources-changed', 'workspace')
+    b.ctx.emit('remote-access/resources-changed', 'session')
+    await Promise.resolve()
+    expect(refresh).toHaveBeenCalledTimes(5)
+    expect(refreshList).toHaveBeenCalledTimes(5)
   })
 
   it('keeps sign-in when Session list refresh fails', async () => {

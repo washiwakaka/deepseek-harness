@@ -7,13 +7,15 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import type { PeerId, PeerScope, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import IdentityService, { IDENTITY_CLOSED_PROVIDER } from '@deepseek-ai/dsh-experimental-identity'
 import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
-import { MockAdapter } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import CollaborationService, { ActorId } from '../src/index.ts'
 import { collaborationProjectionDefinition } from '../src/projection.ts'
 
@@ -256,6 +258,12 @@ describe('collaboration identity posts', () => {
       principal: alicePrincipal,
       action: 'session/create',
       resources: [{ kind: 'workspace', id: 'ws-alpha' as never }],
+    }).kind).not.toBe('allow')
+    ctx.emit('api-workspace/created', { workspaceId: WorkspaceId('ws-alpha'), peerId: 'peer-alice' })
+    expect(ctx.remoteAccess.decide({
+      principal: alicePrincipal,
+      action: 'session/create',
+      resources: [{ kind: 'workspace', id: 'ws-alpha' as never }],
     }).kind).toBe('allow')
     const unseeded = ctx.sessions.create(SessionId('unseeded-blank'))
     expect(ctx.remoteAccess.decide({
@@ -300,8 +308,9 @@ describe('collaboration identity posts', () => {
 
   it('authorizes session/create naming the creator\'s room and denies another account', async () => {
     const { ctx } = await setup()
+    const workspaceSessionIds: SessionId[] = []
     ctx.provide('workspaceRegistry', {
-      list: () => [{ id: 'ws-alpha', sessionIds: [] }],
+      list: () => [{ id: 'ws-alpha', sessionIds: workspaceSessionIds }],
     })
     await ctx.plugin(RemoteAccessService)
     await ctx.identity.registerPassword('alice', 'password1', 'Alice')
@@ -311,7 +320,10 @@ describe('collaboration identity posts', () => {
     await alice.identity.loginPassword('alice', 'password1')
     // A room still reads blank until its first turn, so starting a Session
     // in its Workspace names it as the reuse candidate.
+    ctx.emit('api-workspace/created', { workspaceId: WorkspaceId('ws-alpha'), peerId: 'peer-alice' })
     const room = await ctx.agentLoop.create(SessionId('blank-room'), { provider: 'mock', model: 'mock' })
+    workspaceSessionIds.push(room.session.id)
+    ctx.remoteAccess.invalidate()
     const resources = [
       { kind: 'workspace', id: 'ws-alpha' as never },
       { kind: 'session', id: room.session.id },
@@ -466,5 +478,230 @@ describe('collaboration identity posts', () => {
       action: 'identity/changePassword',
       resources: [{ kind: 'global' }],
     }).kind).not.toBe('allow')
+  })
+
+  it('scopes non-admin Workspace visibility to @-mentioned rooms and Workspaces they created', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    new MemoryCredentials(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    const storageRoot = mkdtempSync(join(tmpdir(), 'dsh-collab-ws-acl-'))
+    roots.push(storageRoot)
+    await ctx.plugin(JsonlSessionPersistence, { root: storageRoot })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(IdentityService, { admins: ['admin'] })
+    await ctx.plugin(CollaborationService, { actors: [] })
+    await ctx.plugin(RemoteAccessService)
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([]))
+    await ctx.identity.registerPassword('admin', 'AdminPass1', 'Admin')
+    await ctx.identity.registerPassword('alice', 'AlicePass1', 'Alice')
+    const adminPeer = caller(ctx, 'peer-admin' as PeerId)
+    const alicePeer = caller(ctx, 'peer-alice' as PeerId)
+    await adminPeer.identity.loginPassword('admin', 'AdminPass1')
+    await alicePeer.identity.loginPassword('alice', 'AlicePass1')
+
+    const wsA = WorkspaceId('ws-a')
+    const wsB = WorkspaceId('ws-b')
+    const wsAlice = WorkspaceId('ws-alice')
+    const roomA = await ctx.agentLoop.create(SessionId('room-a'), { provider: 'mock', model: 'mock' })
+    const roomB = await ctx.agentLoop.create(SessionId('room-b'), { provider: 'mock', model: 'mock' })
+    await adminPeer.serial('api-session/conversation-created', { agent: roomA, peerId: 'peer-admin' })
+    await adminPeer.serial('api-session/conversation-created', { agent: roomB, peerId: 'peer-admin' })
+    const workspaces = [
+      { id: wsA, path: '/tmp/ws-a', title: 'ws-a', sessionIds: [roomA.session.id], createdAt: '', updatedAt: '' },
+      { id: wsB, path: '/tmp/ws-b', title: 'ws-b', sessionIds: [roomB.session.id], createdAt: '', updatedAt: '' },
+      { id: wsAlice, path: '/tmp/ws-alice', title: 'ws-alice', sessionIds: [], createdAt: '', updatedAt: '' },
+    ]
+    ctx.provide('workspaceRegistry', { list: () => workspaces } as never)
+    ctx.remoteAccess.invalidate()
+
+    const adminPrincipal = { kind: 'local-identity' as const, browserSessionId: 'peer-admin' as PeerId }
+    const alicePrincipal = { kind: 'local-identity' as const, browserSessionId: 'peer-alice' as PeerId }
+    const canSeeWorkspace = (principal: typeof alicePrincipal, id: WorkspaceId) =>
+      ctx.remoteAccess.decide({ principal, action: 'workspace/follow', resources: [{ kind: 'workspace', id }] }).kind === 'allow'
+
+    // Superadmin sees every Workspace; Alice sees none before being @-mentioned.
+    expect(canSeeWorkspace(adminPrincipal, wsA)).toBe(true)
+    expect(canSeeWorkspace(adminPrincipal, wsB)).toBe(true)
+    expect(canSeeWorkspace(alicePrincipal, wsA)).toBe(false)
+    expect(canSeeWorkspace(alicePrincipal, wsB)).toBe(false)
+    expect(canSeeWorkspace(alicePrincipal, wsAlice)).toBe(false)
+
+    // Superadmin @Alice in roomA (wsA): Alice now sees wsA only, never wsB.
+    await ctx.identity.loginPassword('admin', 'AdminPass1')
+    await ctx.collaboration.postMessage(roomA.session, {
+      actorId: ActorId('admin'),
+      text: 'hi @alice',
+      mentions: [ActorId('alice')],
+    })
+    expect(canSeeWorkspace(alicePrincipal, wsA)).toBe(true)
+    expect(canSeeWorkspace(alicePrincipal, wsB)).toBe(false)
+
+    // api-workspace/created ignores absent/unknown peers, records signed owners idempotently, and cleans up on delete.
+    ctx.emit('api-workspace/created', { workspaceId: wsAlice })
+    ctx.emit('api-workspace/created', { workspaceId: wsAlice, peerId: 'peer-unknown' })
+    expect(canSeeWorkspace(alicePrincipal, wsAlice)).toBe(false)
+    ctx.emit('api-workspace/created', { workspaceId: wsAlice, peerId: 'peer-alice' })
+    ctx.emit('api-workspace/created', { workspaceId: wsAlice, peerId: 'peer-alice' })
+    expect(canSeeWorkspace(alicePrincipal, wsAlice)).toBe(true)
+
+    ctx.emit('domain/changed', { domain: 'other', table: 'workspaces', key: String(wsAlice), operation: 'deleted' })
+    expect(canSeeWorkspace(alicePrincipal, wsAlice)).toBe(true)
+    ctx.emit('domain/changed', { domain: 'workspace', table: 'workspaces', key: String(wsAlice), operation: 'deleted' })
+    expect(canSeeWorkspace(alicePrincipal, wsAlice)).toBe(false)
+  })
+
+  it('hides admin Workspaces with only untouched blank drafts after restart and unlocks on real activity', async () => {
+    const storageRoot = mkdtempSync(join(tmpdir(), 'dsh-collab-blank-draft-'))
+    roots.push(storageRoot)
+
+    const wsStale = WorkspaceId('ws-stale')
+    const wsActiveRoom = WorkspaceId('ws-active-room')
+    const wsActivePrompt = WorkspaceId('ws-active-prompt')
+    const staleDraftId = SessionId('stale-draft')
+    const activeRoomId = SessionId('active-room')
+    const activePromptId = SessionId('active-prompt')
+
+    // First Host boot: create a blank draft, an active collaboration room, and a normal prompt session for Alice.
+    const ctx1 = new Context()
+    contexts.push(ctx1)
+    new MemoryCredentials(ctx1)
+    await mountAgentLoopTestDependencies(ctx1)
+    await ctx1.plugin(JsonlSessionPersistence, { root: storageRoot })
+    await ctx1.plugin(AgentLoop, { agents: [] })
+    await ctx1.plugin(IdentityService, { admins: ['admin'] })
+    await ctx1.plugin(CollaborationService, { actors: [] })
+    await ctx1.plugin(RemoteAccessService)
+    ctx1.llm.registerAdapter(['mock'], new MockAdapter([textResponse('ok')]))
+    await ctx1.identity.registerPassword('admin', 'AdminPass1', 'Admin')
+    await ctx1.identity.registerPassword('alice', 'AlicePass1', 'Alice')
+    const alicePeer1 = caller(ctx1, 'peer-alice-1' as PeerId)
+    await alicePeer1.identity.loginPassword('alice', 'AlicePass1')
+
+    const staleDraft = await ctx1.agentLoop.create(staleDraftId, { provider: 'mock', model: 'mock' })
+    const activeRoom = await ctx1.agentLoop.create(activeRoomId, { provider: 'mock', model: 'mock' })
+    const activePrompt = await ctx1.agentLoop.create(activePromptId, { provider: 'mock', model: 'mock' })
+    await alicePeer1.serial('api-session/conversation-created', { agent: staleDraft, peerId: 'peer-alice-1' })
+    await alicePeer1.serial('api-session/conversation-created', { agent: activeRoom, peerId: 'peer-alice-1' })
+    await alicePeer1.serial('api-session/conversation-created', { agent: activePrompt, peerId: 'peer-alice-1' })
+
+    const workspaces = [
+      { id: wsStale, path: '/tmp/ws-stale', title: 'ws-stale', sessionIds: [staleDraftId], createdAt: '', updatedAt: '' },
+      { id: wsActiveRoom, path: '/tmp/ws-active-room', title: 'ws-active-room', sessionIds: [activeRoomId], createdAt: '', updatedAt: '' },
+      { id: wsActivePrompt, path: '/tmp/ws-active-prompt', title: 'ws-active-prompt', sessionIds: [activePromptId], createdAt: '', updatedAt: '' },
+    ]
+    ctx1.provide('workspaceRegistry', { list: () => workspaces } as never)
+    ctx1.remoteAccess.invalidate()
+
+    const alicePrincipal1 = { kind: 'local-identity' as const, browserSessionId: 'peer-alice-1' as PeerId }
+    const canSee1 = (id: WorkspaceId) =>
+      ctx1.remoteAccess.decide({ principal: alicePrincipal1, action: 'workspace/follow', resources: [{ kind: 'workspace', id }] }).kind === 'allow'
+
+    // Before any message is sent, none of these unowned Workspaces are visible to Alice.
+    expect(canSee1(wsStale)).toBe(false)
+    expect(canSee1(wsActiveRoom)).toBe(false)
+    expect(canSee1(wsActivePrompt)).toBe(false)
+
+    // Posting a collaboration message unlocks wsActiveRoom immediately.
+    await ctx1.identity.loginPassword('alice', 'AlicePass1')
+    await ctx1.collaboration.postMessage(activeRoom.session, { actorId: ActorId('alice'), text: 'hello room' })
+    expect(canSee1(wsActiveRoom)).toBe(true)
+    expect(canSee1(wsStale)).toBe(false)
+
+    // Running a direct user prompt unlocks wsActivePrompt immediately via agent/pre-step.
+    activePrompt.followup(createUserMessage({
+      content: [{ type: 'text', text: 'hello direct' }],
+      source: { kind: 'user' },
+    }))
+    await activePrompt.whenIdle()
+    expect(canSee1(wsActivePrompt)).toBe(true)
+    expect(canSee1(wsStale)).toBe(false)
+
+    await ctx1.sessions.flush(staleDraft.session)
+    await ctx1.sessions.flush(activeRoom.session)
+    await ctx1.sessions.flush(activePrompt.session)
+
+    // Second Host boot: hydrateOccupancy restores hasActivity from persisted JSONL events.
+    const ctx2 = new Context()
+    contexts.push(ctx2)
+    new MemoryCredentials(ctx2)
+    await mountAgentLoopTestDependencies(ctx2)
+    await ctx2.plugin(JsonlSessionPersistence, { root: storageRoot })
+    await ctx2.plugin(AgentLoop, { agents: [] })
+    await ctx2.plugin(IdentityService, { admins: ['admin'] })
+    await ctx2.plugin(CollaborationService, { actors: [] })
+    await ctx2.plugin(RemoteAccessService)
+    ctx2.llm.registerAdapter(['mock'], new MockAdapter([]))
+    await ctx2.identity.registerPassword('admin', 'AdminPass1', 'Admin')
+    await ctx2.identity.registerPassword('alice', 'AlicePass1', 'Alice')
+    const alicePeer2 = caller(ctx2, 'peer-alice-2' as PeerId)
+    await alicePeer2.identity.loginPassword('alice', 'AlicePass1')
+    ctx2.provide('workspaceRegistry', { list: () => workspaces } as never)
+    ctx2.remoteAccess.invalidate()
+
+    const alicePrincipal2 = { kind: 'local-identity' as const, browserSessionId: 'peer-alice-2' as PeerId }
+    const canSee2 = (id: WorkspaceId) =>
+      ctx2.remoteAccess.decide({ principal: alicePrincipal2, action: 'workspace/follow', resources: [{ kind: 'workspace', id }] }).kind === 'allow'
+
+    expect(canSee2(wsStale)).toBe(false)
+    expect(canSee2(wsActiveRoom)).toBe(true)
+    expect(canSee2(wsActivePrompt)).toBe(true)
+  })
+
+  it('grants branch Session access before attaching the branch to its Workspace', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    new MemoryCredentials(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    const storageRoot = mkdtempSync(join(tmpdir(), 'dsh-collab-branch-attach-acl-'))
+    roots.push(storageRoot)
+    await ctx.plugin(JsonlSessionPersistence, { root: storageRoot })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(IdentityService, { admins: ['admin'] })
+    await ctx.plugin(CollaborationService, {
+      actors: [{ id: 'model-a', kind: 'ai', name: 'Model A', provider: 'mock', model: 'mock' }],
+    })
+    await ctx.plugin(RemoteAccessService)
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('done')]))
+    await ctx.identity.registerPassword('admin', 'AdminPass1', 'Admin')
+    await ctx.identity.registerPassword('alice', 'AlicePass1', 'Alice')
+    const alicePeer = caller(ctx, 'peer-alice' as PeerId)
+    await alicePeer.identity.loginPassword('alice', 'AlicePass1')
+    await ctx.identity.loginPassword('alice', 'AlicePass1')
+
+    const room = await ctx.agentLoop.create(SessionId('room-main'), { provider: 'mock', model: 'mock' })
+    await alicePeer.serial('api-session/conversation-created', { agent: room, peerId: 'peer-alice' })
+
+    const wsId = WorkspaceId('ws-alice')
+    const sessionIds: SessionId[] = [room.session.id]
+    const allowedAtAttach: boolean[] = []
+    const alicePrincipal = { kind: 'local-identity' as const, browserSessionId: 'peer-alice' as PeerId }
+    const workspace = {
+      id: wsId,
+      path: '/tmp/ws-alice',
+      title: 'ws-alice',
+      get sessionIds() { return sessionIds },
+      createdAt: '',
+      updatedAt: '',
+      async attachSession(id: SessionId) {
+        if (!sessionIds.includes(id)) sessionIds.push(id)
+        allowedAtAttach.push(ctx.remoteAccess.decide({
+          principal: alicePrincipal,
+          action: 'workspace/follow',
+          resources: [{ kind: 'session', id }],
+        }).kind === 'allow')
+      },
+      async insertSessionBefore() {},
+    }
+    ctx.provide('workspaceRegistry', { list: () => [workspace] } as never)
+    ctx.emit('api-workspace/created', { workspaceId: wsId, peerId: 'peer-alice' })
+
+    const { childSessionIds } = await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: 'hi @model-a',
+      mentions: [ActorId('model-a')],
+    })
+    expect(childSessionIds).toHaveLength(1)
+    expect(allowedAtAttach).toEqual([true])
   })
 })
