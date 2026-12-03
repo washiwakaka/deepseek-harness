@@ -115,9 +115,10 @@ export class SessionCommandController {
    * Create one ordinary Session for a new conversation, reusing the named
    * blank Session while it is an unarchived member of the requested Workspace.
    * @param request - optional blank Session to reuse, location, and Agent preset.
+   * @param peerId - calling Remote Peer id from the invocation context, when any.
    * @returns the created or reused Session identity and its preset when configured.
    */
-  async create(request: SessionCreateRequest): Promise<SessionCreateValue> {
+  async create(request: SessionCreateRequest, peerId?: string): Promise<SessionCreateValue> {
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
     }
@@ -157,7 +158,7 @@ export class SessionCommandController {
     }
     await this.ctx.serial('api-session/conversation-created', {
       agent: created.agent,
-      ...(this.ctx.invocation === undefined ? {} : { peerId: this.ctx.invocation.peer.id }),
+      ...(peerId === undefined ? {} : { peerId }),
     })
     return { sessionId, ...(created.agentPreset === undefined ? {} : { agentPreset: created.agentPreset }) }
   }
@@ -230,9 +231,10 @@ export class SessionCommandController {
    * completed-turn prefix. An open cut receives synthetic fork closers. A
    * `side` child records the source Session as its `parentSession`.
    * @param request - source Session, optional exact event boundary, and optional child origin.
+   * @param peerId - calling Remote Peer id from the invocation context, when any.
    * @returns the new Session identity.
    */
-  async fork(request: SessionForkRequest): Promise<SessionForkValue> {
+  async fork(request: SessionForkRequest, peerId?: string): Promise<SessionForkValue> {
     let atSeq: ReturnType<typeof SessionSeq> | undefined
     try {
       atSeq = request.atSeq === undefined ? undefined : SessionSeq(request.atSeq)
@@ -336,7 +338,7 @@ export class SessionCommandController {
     }
     await this.ctx.serial('api-session/conversation-created', {
       agent: created.agent,
-      ...(this.ctx.invocation === undefined ? {} : { peerId: this.ctx.invocation.peer.id }),
+      ...(peerId === undefined ? {} : { peerId }),
     })
     return { sessionId: childId }
   }

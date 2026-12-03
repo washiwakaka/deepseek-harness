@@ -30,10 +30,10 @@ import {
   branchInfoOf,
   leaveRoom,
   postBranchDraft,
+  postErrorText,
   postRoomDraft,
   publishFromChild,
   removeOccupant,
-  sendWithRoom,
   setBranchWorkspace,
 } from './post-draft.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type CollaborationRoomKey } from './locales.ts'
@@ -79,38 +79,43 @@ function registerCollaborationUi(ctx: ClientContext): void {
   )
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'client-ui-collaboration: dictionaries')
   const actors = new ActorRosterStore()
-  // An ordinary composer Send carrying mention chips never reaches the
-  // Session Agent as a prompt: in a room it is a room post routed to
-  // collaboration/postMessage, and inside a mention branch its model chips
-  // invoke sub-branches via collaboration/postBranchMessage, so @-mentioned
-  // models and humans are never silently dropped.
+  const t = ctx.locale.bind(NS)
+  // In a collaboration room, Enter / the primary Send button routes through
+  // collaboration/postMessage: plain text and @human post to the room without
+  // waking a model, while @model posts to the room and compiles room context
+  // into each mentioned model's branch. The ordinary room-Agent prompt path is
+  // hidden behind this intercept; inside a mention branch, plain drafts still
+  // prompt the branch Agent directly and @model chips open sub-branches.
   ctx.effect(() => ctx.on('conversation/before-send', async (request) => {
     const snapshot = actors.getSnapshot()
     const humanId = snapshot.selectedHumanId
-    if (humanId === undefined) return undefined
-    const mentions = roomMentionIds(request.occurrences, [
-      ...snapshot.actors.filter(actor => actor.kind === 'human' && actor.id !== humanId).map(actor => actor.id),
-      ...snapshot.mentionModels.map(model => model.id),
-    ])
-    if (mentions.length === 0) return undefined
-    if (request.attachmentCount > 0) {
-      return { kind: 'error' as const, text: ctx.locale.bind(NS)('send.attachmentsNotSupported') }
-    }
-    const text = request.draft.trim()
-    if (text === '') return undefined
+    const sessions = ctx.sessions.list.getSnapshot()
+    const sessionRow = sessions.byId[request.sessionId as SessionId]
+    if (sessionRow?.origin === 'subagent') return undefined
+    const mentions = humanId === undefined
+      ? []
+      : roomMentionIds(request.occurrences, [
+        ...snapshot.actors.filter(actor => actor.kind === 'human' && actor.id !== humanId).map(actor => actor.id),
+        ...snapshot.mentionModels.map(model => model.id),
+      ])
     const modelMentions = mentions.filter(id => snapshot.mentionModels.some(model => model.id === id))
-    // Inside a mention branch, a Send carrying model chips invokes those
-    // models in sub-branches of the branch instead of prompting the branch
-    // Agent, so the owner can cross-check models where the work happens.
     const onBranch = snapshot.branchIds.includes(request.sessionId)
+      || isOwnedBranch(humanId, sessions, request.sessionId)
       || (await branchInfoOf(ctx.remote.collaboration, request.sessionId as SessionId)) !== undefined
     if (onBranch) {
+      if (mentions.length === 0) return undefined
       // Human mentions stay a room-level gesture: refuse the Send with an
       // explanation instead of letting the chip fall through to the branch
       // Agent as inert text.
       if (modelMentions.length < mentions.length) {
-        return { kind: 'error' as const, text: ctx.locale.bind(NS)('send.humanInBranch') }
+        return { kind: 'error' as const, text: t('send.humanInBranch') }
       }
+      if (request.attachmentCount > 0) {
+        return { kind: 'error' as const, text: t('send.attachmentsNotSupported') }
+      }
+      const text = request.draft.trim()
+      if (text === '') return undefined
+      actors.setThinking(true)
       try {
         const posted = await postBranchDraft(
           ctx.remote.collaboration,
@@ -121,29 +126,43 @@ function registerCollaborationUi(ctx: ClientContext): void {
           snapshot.selectedWorkspaceId,
         )
         rememberMentionedBranches(actors, posted.childSessionIds)
-        return { kind: 'success' as const }
+        return posted.failedActorIds.length > 0
+          ? { kind: 'success' as const, text: t('send.partialFailed', { names: posted.failedActorIds.join(', ') }) }
+          : { kind: 'success' as const }
       } catch (postError) {
-        void postError
-        return { kind: 'error' as const }
+        return { kind: 'error' as const, text: postErrorText(postError, t('send.failed'), t('send.noHuman')) }
+      } finally {
+        actors.setThinking(false)
       }
     }
+    if (humanId === undefined) {
+      return { kind: 'error' as const, text: t('send.noHuman') }
+    }
+    if (request.attachmentCount > 0) {
+      return { kind: 'error' as const, text: t('send.attachmentsNotSupported') }
+    }
+    const text = request.draft.trim()
+    if (text === '') return undefined
+    if (modelMentions.length > 0) actors.setThinking(true)
     try {
       const posted = await postRoomDraft(
         ctx.remote.collaboration,
         request.sessionId as SessionId,
         text,
         humanId,
-        mentions,
+        mentions.length > 0 ? mentions : undefined,
         snapshot.selectedWorkspaceId,
       )
       rememberMentionedBranches(actors, posted.childSessionIds)
-      return { kind: 'success' as const }
+      return posted.failedActorIds.length > 0
+        ? { kind: 'success' as const, text: t('send.partialFailed', { names: posted.failedActorIds.join(', ') }) }
+        : { kind: 'success' as const }
     } catch (postError) {
-      void postError
-      return { kind: 'error' as const }
+      return { kind: 'error' as const, text: postErrorText(postError, t('send.failed'), t('send.noHuman')) }
+    } finally {
+      if (modelMentions.length > 0) actors.setThinking(false)
     }
   }), 'client-ui-collaboration: before-send room mentions')
-  const t = ctx.locale.bind(NS)
   ctx.effect(
     () => ctx.inputTriggers.registerSource(collaborationMentionSource(actors, t)),
     'client-ui-collaboration: @ models',
@@ -372,7 +391,6 @@ function registerCollaborationUi(ctx: ClientContext): void {
       locale: NS,
       inject: (sessionId: SessionId): RoomPostInjected => ({
         sessionId,
-        thinking: (value) => { actors.setThinking(value) },
         selectWorkspace: (workspaceId) => { actors.selectWorkspace(workspaceId) },
         publish: async () => {
           const humanId = actors.getSnapshot().selectedHumanId
@@ -388,44 +406,6 @@ function registerCollaborationUi(ctx: ClientContext): void {
               || snapshot.branchIds.includes(targetSessionId)
             : info.ownerId === snapshot.selectedHumanId
           return { branch: true, owned }
-        },
-        post: async (text, mentions = []) => {
-          const snapshot = actors.getSnapshot()
-          const posted = await postRoomDraft(
-            ctx.remote.collaboration,
-            sessionId,
-            text,
-            snapshot.selectedHumanId,
-            mentions.length > 0 ? mentions : undefined,
-            snapshot.selectedWorkspaceId,
-          )
-          rememberMentionedBranches(actors, posted.childSessionIds)
-          if (posted.failedActorIds.length > 0) {
-            return t('send.partialFailed', { names: posted.failedActorIds.join(', ') })
-          }
-          return undefined
-        },
-        promptWithRoom: async (text, mentions = []) => {
-          const snapshot = actors.getSnapshot()
-          if (mentions.length > 0) {
-            const posted = await postRoomDraft(
-              ctx.remote.collaboration,
-              sessionId,
-              text,
-              snapshot.selectedHumanId,
-              mentions,
-              snapshot.selectedWorkspaceId,
-            )
-            rememberMentionedBranches(actors, posted.childSessionIds)
-            if (posted.failedActorIds.length > 0) {
-              return t('send.partialFailed', { names: posted.failedActorIds.join(', ') })
-            }
-            return undefined
-          }
-          const humanId = snapshot.selectedHumanId
-          if (humanId === undefined) return undefined
-          await sendWithRoom(ctx.remote.collaboration, sessionId, text, humanId)
-          return undefined
         },
         hooks: { actors, sessions: ctx.sessions.list, workspaceList: workspacesObservable() },
       }),

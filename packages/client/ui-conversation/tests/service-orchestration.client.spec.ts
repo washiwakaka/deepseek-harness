@@ -1216,3 +1216,27 @@ it('reports nothing for a submission whose Session facts were not captured', () 
   reportMessageSubmission(ctx, { timestamp: 1, mode: 'queue', source: 'click' })
   expect(track).not.toHaveBeenCalled()
 })
+
+it('intercepts plain-text submissions through conversation/before-send without requiring mention occurrences', async () => {
+  const b = await bench()
+  const sendSession = vi.spyOn(b.root, 'sendSession')
+  const intercepted = vi.fn(async () => ({ kind: 'success' as const }))
+  const dispose = b.runtime.ctx.on('conversation/before-send', intercepted)
+  try {
+    b.shell.setDraft('hello room')
+    b.shell.submit('queue', 'enter')
+    await vi.waitFor(() => { expect(intercepted).toHaveBeenCalledOnce() })
+    expect(intercepted).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 's1',
+      text: 'hello room',
+      draft: 'hello room',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    }))
+    expect(sendSession).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    await b.runtime.dispose()
+  }
+})

@@ -264,7 +264,7 @@ describe('collaboration-room browser plugin', () => {
       text: '@Qwen-Plus look',
       mentions: ['qwen-token-plan/qwen-plus'],
     })
-    const passthrough = await b.ctx.serial('conversation/before-send', {
+    const plainRoomPost = await b.ctx.serial('conversation/before-send', {
       sessionId: 'sess-1',
       text: 'plain hello',
       draft: 'plain hello',
@@ -272,7 +272,11 @@ describe('collaboration-room browser plugin', () => {
       attachmentCount: 0,
       mode: 'queue',
     } as never)
-    expect(passthrough).toBeUndefined()
+    expect(plainRoomPost).toEqual({ kind: 'success' })
+    expect(b.postMessage).toHaveBeenLastCalledWith('sess-1', {
+      actorId: 'alice',
+      text: 'plain hello',
+    })
     await b.dispose()
   })
 
@@ -288,12 +292,15 @@ describe('collaboration-room browser plugin', () => {
     }
     await expect(send({ ...withChip, attachmentCount: 2 })).resolves.toEqual({
       kind: 'error',
-      text: 'Attachments are not supported with @ mentions yet — remove attachments or send without @ mentions.',
+      text: 'Attachments are not supported in collaboration room posts yet — remove attachments to send.',
     })
     await expect(send({
       sessionId: 'sess-1', text: 'plain with image', draft: 'plain with image',
       occurrences: [], attachmentCount: 2, mode: 'queue',
-    })).resolves.toBeUndefined()
+    })).resolves.toEqual({
+      kind: 'error',
+      text: 'Attachments are not supported in collaboration room posts yet — remove attachments to send.',
+    })
     expect(b.postMessage).not.toHaveBeenCalled()
     await expect(send({ ...withChip, attachmentCount: 0, draft: '   ', text: '   ' })).resolves.toBeUndefined()
     expect(b.postMessage).not.toHaveBeenCalled()
@@ -309,6 +316,12 @@ describe('collaboration-room browser plugin', () => {
       text: '@Qwen-Plus look',
       mentions: ['qwen-token-plan/qwen-plus'],
     })
+    await expect(send({ ...withChip, sessionId: 'child-a', attachmentCount: 1 })).resolves.toEqual({
+      kind: 'error',
+      text: 'Attachments are not supported in collaboration room posts yet — remove attachments to send.',
+    })
+    await expect(send({ ...withChip, sessionId: 'child-a', attachmentCount: 0, draft: '   ', text: '   ' }))
+      .resolves.toBeUndefined()
     await expect(send({
       sessionId: 'child-a', text: 'plain follow-up', draft: 'plain follow-up',
       occurrences: [], attachmentCount: 0, mode: 'queue',
@@ -325,15 +338,29 @@ describe('collaboration-room browser plugin', () => {
     })
     expect(b.postBranchMessage).toHaveBeenCalledTimes(1)
     b.postBranchMessage.mockImplementationOnce(async () => ({
+      ok: true as const,
+      value: { childSessionIds: [], failedActorIds: ['model-a'] },
+    }))
+    await expect(send({ ...withChip, sessionId: 'child-a', attachmentCount: 0 })).resolves.toMatchObject({
+      kind: 'success',
+      text: expect.stringContaining('model-a'),
+    })
+    b.postBranchMessage.mockImplementationOnce(async () => ({
       ok: false as const,
       error: new RemoteError('collaboration/failed', 'down', { reason: 'down' }),
     }))
-    await expect(send({ ...withChip, sessionId: 'child-a', attachmentCount: 0 })).resolves.toEqual({ kind: 'error' })
+    await expect(send({ ...withChip, sessionId: 'child-a', attachmentCount: 0 })).resolves.toEqual({
+      kind: 'error',
+      text: 'down',
+    })
     b.postMessage.mockImplementationOnce(async () => ({
       ok: false as const,
       error: new RemoteError('collaboration/failed', 'down', { reason: 'down' }),
     }))
-    await expect(send({ ...withChip, attachmentCount: 0 })).resolves.toEqual({ kind: 'error' })
+    await expect(send({ ...withChip, attachmentCount: 0 })).resolves.toEqual({
+      kind: 'error',
+      text: 'down',
+    })
     await b.dispose()
   })
 
@@ -364,8 +391,6 @@ describe('collaboration-room browser plugin', () => {
       .find(entry => entry.component === RoomPostButton)
     const postInjected = post?.inject?.('sess-1' as SessionId as never) as {
       branchInfo: (sessionId: string) => Promise<{ branch: boolean; owned: boolean }>
-      post: (text: string, mentions?: readonly string[]) => Promise<string | undefined>
-      promptWithRoom: (text: string, mentions?: readonly string[]) => Promise<string | undefined>
     }
     await expect(postInjected.branchInfo('child-a')).resolves.toEqual({ branch: true, owned: false })
     await expect(postInjected.branchInfo('sess-1')).resolves.toEqual({ branch: false, owned: false })
@@ -373,12 +398,14 @@ describe('collaboration-room browser plugin', () => {
       ok: true as const,
       value: { childSessionIds: [], failedActorIds: ['model-a'] },
     }))
-    await expect(postInjected.post('hi', ['model-a'])).resolves.toContain('model-a')
-    b.postMessage.mockImplementationOnce(async () => ({
-      ok: true as const,
-      value: { childSessionIds: [], failedActorIds: ['model-a'] },
-    }))
-    await expect(postInjected.promptWithRoom('hi', ['model-a'])).resolves.toContain('model-a')
+    await expect(b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'hi',
+      draft: 'hi',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)).resolves.toMatchObject({ kind: 'success', text: expect.stringContaining('model-a') })
 
     const action = b.ctx.slots.entries('conversation.chat.assistant-actions')
       .find(entry => entry.component === BranchPublishAction)
@@ -587,6 +614,7 @@ describe('collaboration-room browser plugin', () => {
       listActors,
       listMentionModels: vi.fn(async () => ({ ok: true as const, value: [] })),
       postMessage: vi.fn(),
+      branchInfo: vi.fn(async () => ({ ok: true as const, value: null })),
       publish,
       sendWithRoom,
       admitRoomContext: vi.fn(),
@@ -636,10 +664,16 @@ describe('collaboration-room browser plugin', () => {
       .find(entry => entry.component === RoomPostButton)
       ?.inject?.('sess-1' as SessionId as never) as {
       publish: () => Promise<void>
-      promptWithRoom: (text: string) => Promise<void>
     }
     await post.publish()
-    await post.promptWithRoom('hello')
+    await expect(ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'hello',
+      draft: 'hello',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)).resolves.toMatchObject({ kind: 'error', text: expect.stringContaining('human') })
     expect(publish).not.toHaveBeenCalled()
     expect(sendWithRoom).not.toHaveBeenCalled()
     await fiber.dispose()
@@ -1023,10 +1057,7 @@ describe('collaboration-room browser plugin', () => {
     const entry = b.ctx.slots.entries('conversation.input.right')
       .find(candidate => candidate.component === RoomPostButton)
     const injected = entry?.inject?.('sess-1' as SessionId as never) as {
-      post: (text: string, mentions?: readonly string[]) => Promise<void>
-      promptWithRoom: (text: string, mentions?: readonly string[]) => Promise<void>
       publish: () => Promise<void>
-      thinking: (value: boolean) => void
     }
     const badgeSelect = b.ctx.slots.entries('conversation.header.leading')
       .find(candidate => candidate.component === RoomBadge)
@@ -1039,14 +1070,14 @@ describe('collaboration-room browser plugin', () => {
     })
     await injected.publish()
     expect(b.publish).toHaveBeenCalledWith('sess-1', 'alice', undefined, undefined)
-    injected.thinking(true)
-    expect(
-      (badgeSelect?.inject?.() as { hooks: { actors: { getSnapshot: () => { thinking: boolean } } } })
-        .hooks.actors.getSnapshot().thinking,
-    ).toBe(true)
-    injected.thinking(true)
-    injected.thinking(false)
-    await injected.post('hello room')
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'hello room',
+      draft: 'hello room',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', { actorId: 'alice', text: 'hello room' })
     const source = b.mentionSource()
     await vi.waitFor(async () => {
@@ -1074,20 +1105,49 @@ describe('collaboration-room browser plugin', () => {
       action: 'pick',
       span: { start: 0, end: 1, draftRev: 1 },
     })
-    await injected.post('still a room line')
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'still a room line',
+      draft: 'still a room line',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', { actorId: 'alice', text: 'still a room line' })
-    await injected.post('@Qwen-Plus look', ['qwen-token-plan/qwen-plus'])
-    await injected.promptWithRoom('@Qwen-Plus look', ['qwen-token-plan/qwen-plus'])
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: '@Qwen-Plus look',
+      draft: '@Qwen-Plus look',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     badge.selectHuman('bob')
-    await injected.post('from bob')
+    await vi.waitFor(() => {
+      const roster = badgeSelect?.inject?.() as { hooks: { actors: { getSnapshot: () => { mentionModels: readonly { id: string }[] } } } }
+      expect(roster.hooks.actors.getSnapshot().mentionModels.some(m => m.id === 'deepseek-official/deepseek-chat')).toBe(true)
+    })
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'from bob',
+      draft: 'from bob',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', { actorId: 'bob', text: 'from bob' })
-    await injected.promptWithRoom('what did Alice say?')
-    expect(b.sendWithRoom).toHaveBeenCalledWith('sess-1', 'what did Alice say?', 'bob')
-    await injected.promptWithRoom('@Qwen-Plus look', ['qwen-token-plan/qwen-plus'])
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: '@DeepSeek Chat look',
+      draft: '@DeepSeek Chat look',
+      occurrences: [{ source: 'models', ref: 'deepseek-official/deepseek-chat' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', {
       actorId: 'bob',
-      text: '@Qwen-Plus look',
-      mentions: ['qwen-token-plan/qwen-plus'],
+      text: '@DeepSeek Chat look',
+      mentions: ['deepseek-official/deepseek-chat'],
     })
     expect(b.openSession).not.toHaveBeenCalledWith('child-a')
     expect(source).toMatchObject({ trigger: '@', name: 'models', order: -10 })
@@ -1116,19 +1176,31 @@ describe('collaboration-room browser plugin', () => {
       action: 'pick',
       span: { start: 0, end: 1, draftRev: 1 },
     })
-    await injected.post('wake a')
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'wake a',
+      draft: 'wake a',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', {
       actorId: 'bob',
       text: 'wake a',
     })
-    await injected.post('via chips', ['deepseek-official/deepseek-chat'])
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'via chips',
+      draft: 'via chips',
+      occurrences: [{ source: 'models', ref: 'deepseek-official/deepseek-chat' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('sess-1', {
       actorId: 'bob',
       text: 'via chips',
       mentions: ['deepseek-official/deepseek-chat'],
     })
-    await injected.promptWithRoom('from store')
-    expect(b.sendWithRoom).toHaveBeenCalledWith('sess-1', 'from store', 'bob')
     await b.dispose()
   })
 
@@ -1166,16 +1238,20 @@ describe('collaboration-room browser plugin', () => {
     expect(unmount).toHaveBeenCalled()
   })
 
-  it('surfaces a refused post as a RemoteError', async () => {
+  it('surfaces a refused post as an error outcome from before-send', async () => {
     const b = await bench()
     b.postMessage.mockResolvedValueOnce({
       ok: false as const,
       error: new RemoteError('collaboration/failed', 'flush failed', { reason: 'flush failed' }),
     })
-    const entry = b.ctx.slots.entries('conversation.input.right')
-      .find(candidate => candidate.component === RoomPostButton)
-    const injected = entry?.inject?.('sess-1' as SessionId as never) as { post: (text: string) => Promise<void> }
-    await expect(injected.post('hello')).rejects.toThrow('flush failed')
+    await expect(b.ctx.serial('conversation/before-send', {
+      sessionId: 'sess-1',
+      text: 'hello',
+      draft: 'hello',
+      occurrences: [],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)).resolves.toEqual({ kind: 'error', text: 'flush failed' })
     await b.dispose()
   })
 
@@ -1264,7 +1340,14 @@ describe('collaboration-room browser plugin', () => {
       workspaceId: 'ws-fe',
     })
     postInjected.selectWorkspace('ws-fe')
-    await postInjected.post('@Qwen build', ['qwen-token-plan/qwen-plus'])
+    await b.ctx.serial('conversation/before-send', {
+      sessionId: 'room-1',
+      text: '@Qwen build',
+      draft: '@Qwen build',
+      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
+      attachmentCount: 0,
+      mode: 'queue',
+    } as never)
     expect(b.postMessage).toHaveBeenCalledWith('room-1', {
       actorId: 'alice',
       text: '@Qwen build',

@@ -1,5 +1,5 @@
 ---
-description: "在 overlay 加载后显示协作房间的聊天行、标题栏标记，以及把草稿发到房间的 Composer 按钮。"
+description: "在 overlay 加载后显示协作房间的聊天行、标题栏标记，并将主输入框发送统一路由到协作房间。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包是协作房间的 Web 展示：标题栏标记显示 overlay 已加载；持久的 `collaboration/message` 画成 Chat 行；Composer 的 `@` 菜单列出 Config 的 AI 占用者；工具行小按钮通过 `collaboration.postMessage` 发送草稿。回车和原来的发送按钮仍走 Session prompt；但草稿带提及 chip 时会改走 `collaboration.postMessage`，被 @ 的模型和真人不会被静默丢掉。在提及分支内，带模型 chip 的发送改走 `collaboration.postBranchMessage`，在子分支里唤起这些模型，方便属主在工作现场交叉验证。
+本包是协作房间的 Web 展示：标题栏标记、持久 `collaboration/message` 的 Chat 行、Composer 中列出真人与 Config AI 占用者的 `@` 分组，以及统一的 `conversation/before-send` 发送路由。在房间 Session 中，回车和主发送按钮直接通过 `collaboration.postMessage` 发到房间（`@` 模型时编译房间上下文开分支），并隐藏原生直接向主会话 Agent 发送的路径。在自己拥有的分支内，不带模型 chip 的消息继续发给该分支 Agent，带模型 chip 的改走 `collaboration.postBranchMessage` 开子分支交叉验证；输入框右侧仅保留房间内的目标工作区选择与分支内的「推送到房间 / 父分支」。
 
 ## 目录
 
@@ -33,7 +33,7 @@ kind: "package-reference"
 dsh plugin --profile web add @deepseek-ai/dsh-experimental-collaboration-profile
 ```
 
-当打开的 Session 的 collaboration 投影已加载时，标题栏标记还会列出该房间的真实占用者；创建人可以在名单上移除另一位占用者，占用者也可以离开（创建人须等房间里没有其他人）。会话标题左侧会显示「协作房间」以及 `listActors` 返回的占用者名。登录在 identity 侧栏入口，不在这个标记里。没有 Session 或空白 Session 时这个控件仍然可见。换一个已注册真人登录会恢复该真人上次的 Session：Host ACL 让 Alice 的房间对 Bob 不可见，直到 Alice `@` Bob 并发帖；管理员能列出全部 Session，但不能写自己未占用的房间；Bob 若还没有自己的 Session，主面板为空，等他自己新建。之后 Bob 才能打开、分支和发帖。遗留空房间不进列表，直到有人调用 `claimRoom`。已有的 `collaboration/message` 事件会画成带名字的行，四种气泡四种底色：发送/`user/message` 仍用 Chat 气泡 token，当前测试真人的房间帖用 overlay 中性底，其他真人用 warn 色，AI 房间帖用 success 色。发送得到的助手回复仍是 Chat 默认、靠左。发送按钮左侧有「发到房间」和「带房间发送」。「发到房间」以当前选中的 Host 真人发帖，不 followup。「带房间发送」在草稿没有模型 chip 时调用 `sendWithRoom`，由 Host 先写入尚未编译的房间誊本，再对房间 Agent followup。草稿里的模型 chip 和其他真人 chip 会变成「发到房间」和「带房间发送」的 `mentions`；提及真人即邀请该占用者。Composer 的 `@` 先列出其他真人，再列出当前真人可用的设置模型，可按名字搜索，然后是会话、文件和文件夹。`@` 在草稿里空白之后的任何位置都能打开。选中用户或模型会插入 chip，供下一次「发到房间」使用。AI 房间行会标明回答来自哪个模型。@ 一个模型不会离开房间 Session；侧边栏只把该模型的分支（标题 `{模型} · {房间}`）给发起 @ 的真人看，并归在房间下面。发起 @ 的真人从分支发布后，最新 assistant 文本才进入房间。「带房间发送」和带提及的发帖在 Remote 未返回时显示 Chat 的「深度求索中」动效。回车和发送仍 followup 房间 Agent，不额外带房间上下文；草稿带房间提及 chip 时例外，会改走房间发帖，被 @ 的模型在各自的分支上开始工作。
+当打开的 Session 的 collaboration 投影已加载时，标题栏标记还会列出该房间的真实占用者；创建人可以在名单上移除另一位占用者，占用者也可以离开（创建人须等房间里没有其他人）。会话标题左侧会显示「协作房间」以及 `listActors` 返回的占用者名。登录在 identity 侧栏入口，不在这个标记里。没有 Session 或空白 Session 时这个控件仍然可见。换一个已注册真人登录会恢复该真人上次的 Session：Host ACL 让 Alice 的房间对 Bob 不可见，直到 Alice `@` Bob 并发帖；管理员能列出全部 Session，但不能写自己未占用的房间；Bob 若还没有自己的 Session，主面板为空，等他自己新建。之后 Bob 才能打开、分支和发帖。遗留空房间不进列表，直到有人调用 `claimRoom`。已有的 `collaboration/message` 事件会画成带名字的行，四种气泡四种底色：发送/`user/message` 仍用 Chat 气泡 token，当前测试真人的房间帖用 overlay 中性底，其他真人用 warn 色，AI 房间帖用 success 色。助手回复仍是 Chat 默认、靠左。在房间 Session 中，回车和主发送按钮统一通过 `collaboration.postMessage` 发到房间，隐藏原生直接向主会话 Agent 发送的逻辑，输入框只保留一个发送按钮；发送按钮左侧不再展示「发到房间」和「带房间发送」，房间内仅保留目标工作区选择器，自己拥有的分支内仅保留「推送到房间 / 推送到父分支」。草稿里的模型 chip 和其他真人 chip 会变成 `postMessage` 的 `mentions`；提及真人即邀请该占用者，提及模型会编译房间上下文并在该模型的独立分支中开始工作。Composer 的 `@` 先列出其他真人，再列出当前真人可用的设置模型，可按名字搜索，然后是会话、文件和文件夹。`@` 在草稿里空白之后的任何位置都能打开。选中用户或模型会插入 chip，供下一次发送使用。AI 房间行会标明回答来自哪个模型。@ 一个模型不会离开房间 Session；侧边栏只把该模型的分支（标题 `{模型} · {房间}`）给发起 @ 的真人看，并归在房间下面。发起 @ 的真人从分支发布后，最新 assistant 文本才进入房间。房间内带模型提及的发送在 Remote 未返回时显示 Chat 的「深度求索中」动效。在自己拥有的分支内，不带模型 chip 的回车和发送继续直接与分支 Agent 对话；带模型 chip 时改走 `collaboration.postBranchMessage` 开启子分支。
 
 -----
 
@@ -43,7 +43,7 @@ dsh plugin --profile web add @deepseek-ai/dsh-experimental-collaboration-profile
 <details>
 <summary>实现内部 — 点击展开</summary>
 
-Client 导出先挂载生成的 collaboration Remote，再通过 Cordis effect 注册 locale 词典、一个 `order: -10` 的 `@` source（名为 `models`）、`conversation.header.leading` 标记、按 key 的 Chat 渲染器、`conversation.input.right` 上的控件，以及 `sidebar.session.row.trailing` 上的多人标记——让房间在侧栏里和普通会话、分支区分开。标题栏标记用 `listActors` 拉占用者，写入 `ActorRosterStore`。存在 `ctx.identitySession` 时跟那个已登录账号，不再用 Config 真人开关。会话可见性由 Host ACL 决定，Client 不再过滤侧栏。切换真人等于换一套视图：恢复该真人上次的 Session；没有则 `clearSession`，不会留下上一个人的会话。`isOwnedBranch` 仍用来控制提及分支上的「发到房间」。`@` 候选项从 `listActors` 取其他真人，并按当前真人调用 `listMentionModels`。Conversation Definition 匹配 `collaboration/message` 和 `collaboration/actor-invoked`。消息建成带 `actorId` 的 `collaboration-message` Chat node，好按当前测试真人摆位置。invoke 会在房间里开一行思考行，一直留到那个 AI 的已发布回复回到房间；工作本身仍留在分支上，直到「推送到房间」。页面刷新后也会给「推送到房间」：按钮用 `collaboration/branchInfo` 问 Host 当前 Session 是不是分支，不只靠这个 Client 的内存记录。「发到房间」读取该 Session 的 `useInput` 草稿和提及 chip，以当前选中的真人调用 `postMessage` 并带上这些提及 id，成功后清空草稿。「带房间发送」在草稿点名了模型或其他真人时同样 `postMessage`；否则调用 `sendWithRoom`。`conversation/before-send` 对普通发送做同样的分流：房间里的提及 chip 变成 `postMessage`，分支内的模型 chip 变成打开子分支的 `postBranchMessage`；`isNestedBranch` 在当前 Session 本身是子分支时把发布文案切到父分支。两个按钮都会在 Remote 未返回时把花名册的 `thinking` 打开，Composer dock 显示「深度求索中」。释放插件 fiber 会去掉全部注册和 Remote 挂载。
+Client 导出先挂载生成的 collaboration Remote，再通过 Cordis effect 注册 locale 词典、一个 `order: -10` 的 `@` source（名为 `models`）、`conversation.header.leading` 标记、按 key 的 Chat 渲染器、`conversation.input.right` 上的控件、`conversation/before-send` 发送拦截器，以及 `sidebar.session.row.trailing` 上的多人标记——让房间在侧栏里和普通会话、分支区分开。标题栏标记用 `listActors` 拉占用者，写入 `ActorRosterStore`。存在 `ctx.identitySession` 时跟那个已登录账号，不再用 Config 真人开关。会话可见性由 Host ACL 决定，Client 不再过滤侧栏。切换真人等于换一套视图：恢复该真人上次的 Session；没有则 `clearSession`，不会留下上一个人的会话。`@` 候选项从 `listActors` 取其他真人，并按当前真人调用 `listMentionModels`。Conversation Definition 匹配 `collaboration/message` 和 `collaboration/actor-invoked`。消息建成带 `actorId` 的 `collaboration-message` Chat node，好按当前测试真人摆位置。invoke 会在房间里开一行思考行，一直留到那个 AI 的已发布回复回到房间；工作本身仍留在分支上，直到「推送到房间」。页面刷新后也会给「推送到房间」：按钮用 `collaboration/branchInfo` 问 Host 当前 Session 是不是分支，不只靠这个 Client 的内存记录；`isNestedBranch` 在当前 Session 本身是子分支时把发布文案切到父分支。`conversation/before-send` 监听统一接管回车和主发送按钮：子代理会话原样放行；自己拥有的提及分支内，不带模型 chip 的草稿放行给分支 Agent，带模型 chip 的改走 `collaboration.postBranchMessage` 开启子分支；房间会话统一改走 `collaboration.postMessage`（带上草稿中的真人/模型提及 chip），并在提及模型时打开花名册的 `thinking` 动效，从而隐藏主会话原生直接发送路径。`conversation.input.right` 上的 `RoomPostButton` 不再渲染多余的发送按钮，仅在分支内渲染「推送到房间 / 父分支」、在房间内渲染目标工作区选择器。释放插件 fiber 会去掉全部注册和 Remote 挂载。
 
 </details>
 
@@ -85,6 +85,6 @@ Client 导出先挂载生成的 collaboration Remote，再通过 Cordis effect �
 
 本开发备注是给维护者的工作上下文，明确不具权威性。
 
-本包通过 `ctx.remote.collaboration.postMessage` 发帖，并通过 `sendWithRoom` 发送草稿。
+本包通过 `ctx.remote.collaboration.postMessage` 将房间草稿发到房间，并通过 `ctx.remote.collaboration.postBranchMessage` 在分支内发起跨模型子分支。
 
 </details>

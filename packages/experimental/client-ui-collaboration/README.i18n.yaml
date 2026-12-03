@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/client-ui-collaboration/README.md
 /:
-  en: 28d2e6c34d9aef7f
-  zh: eedf891639575166
+  en: 221f41448d765c8e
+  zh: 9c439a708e528772
 /deepseek-ai-dsh-experimental-client-ui-collaboration:
   en: 424049d501509199
   zh: 212df7d3779101e2
 /deepseek-ai-dsh-experimental-client-ui-collaboration/summary:
-  en: 48d42f5bcb824ead
-  zh: 5de0b209e5e10ba3
+  en: 02c46dc1a43933a7
+  zh: bfca4fa78192dda1
 /deepseek-ai-dsh-experimental-client-ui-collaboration/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-experimental-client-ui-collaboration/use-this-package:
-  en: c48f79e149acf8bc
-  zh: 62fcca6f9c5abda9
+  en: 5e7f131d6570d22f
+  zh: 2893b8510d5fabb1
 /deepseek-ai-dsh-experimental-client-ui-collaboration/understand-the-implementation:
-  en: c75e9a9c671e7839
-  zh: beccdbc1b2461ae9
+  en: c03184b22ac4a832
+  zh: a3329d6c91ae37f9
 /deepseek-ai-dsh-experimental-client-ui-collaboration/further-exploration:
   en: f1c36bb6d9b86f33
   zh: 93cbbe66b4589d85
@@ -33,5 +33,5 @@
   en: 6cbb06472f1e2cd4
   zh: 19add9e68c3adbad
 /deepseek-ai-dsh-experimental-client-ui-collaboration/known-limitations-and-deferred-work/dev-note:
-  en: 2bb04b322b06f32a
-  zh: eb4593517c6d5fe7
+  en: e0df987f1f2c1fcb
+  zh: cbdf92f295606468

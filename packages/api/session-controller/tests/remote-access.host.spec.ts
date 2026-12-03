@@ -311,4 +311,18 @@ describe('Session Controller access', () => {
       code: 'remote-access/denied', details: { action: 'session/projections', reason: 'no-allow' },
     })
   })
+
+  it('forwards the caller invocation peer id on create and fork', async () => {
+    const { ctx, shared, as } = await harness()
+    ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [], archivedSessionIds: [] } as never)
+    shared.session.append('user/message', message('hello'), { surfaceOp: 'append' })
+    const peerIds: Array<string | undefined> = []
+    ctx.on('api-session/conversation-created', ({ peerId }) => {
+      peerIds.push(peerId)
+    })
+    await as(GUEST, 'create').sessionController.create({})
+    await as(GUEST, 'fork').sessionController.fork({ sessionId: shared.id, atSeq: 0 })
+    await ctx.sessionController.create({})
+    expect(peerIds).toEqual(['session-access-peer', 'session-access-peer', undefined])
+  })
 })
