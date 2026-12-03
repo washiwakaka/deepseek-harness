@@ -72,4 +72,118 @@ describe('settings domain base plugin', () => {
     await Promise.resolve()
     expect(describeCall).toHaveBeenCalledTimes(1)
   })
+
+  it('loads on remoteAccess grant and resets cached settings when access is revoked', async () => {
+    const describeCall = vi.fn().mockResolvedValue(described('admin-value', 1))
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const remote = new TestRemote(ctx, { settings: { describe: describeCall } })
+    remote.$host = { home: undefined, isLoopback: false }
+    let grant: (() => (() => void)) | undefined
+    let revoke: (() => void) | undefined
+    ctx.provide('remoteAccess', {
+      whenAccess: vi.fn((action: string, effect: () => (() => void)) => {
+        if (action === 'settings/describe') grant = effect
+        return () => { revoke?.(); revoke = undefined }
+      }),
+    } as never)
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+
+    // Before sign-in / grant, no describe request is sent.
+    expect(describeCall).not.toHaveBeenCalled()
+    expect(ctx.configForms.describe().getSnapshot()).toEqual({ status: 'idle', view: undefined, error: null })
+
+    // On sign-in grant, mirror and ConfigForms load immediately.
+    const scope = ctx.configForms.get<{ preference: string }>('ui-test')
+    expect(scope.getSnapshot().status).toBe('loading')
+    revoke = grant?.()
+    await vi.waitFor(() => {
+      expect(ctx.configForms.describe().getSnapshot().view?.namespaces[0]?.value).toEqual({ preference: 'admin-value' })
+      expect(scope.getSnapshot()).toMatchObject({ status: 'ready', value: { preference: 'admin-value' }, revision: 1 })
+    })
+
+    // On sign-out / revoke, cached settings from the previous account are cleared in both mirror and ConfigForm.
+    revoke?.()
+    revoke = undefined
+    await Promise.resolve()
+    expect(ctx.configForms.describe().getSnapshot()).toEqual({ status: 'idle', view: undefined, error: null })
+    expect(scope.getSnapshot()).toEqual({
+      status: 'loading', value: undefined, base: undefined, user: undefined, revision: undefined, writable: false,
+    })
+
+    // Invalidation while signed out does not trigger a read.
+    remote.emit('settings/document-updated', ['ui-test', 2])
+    await Promise.resolve()
+    expect(describeCall).toHaveBeenCalledTimes(1)
+
+    // Next account signs in and receives its own fresh describe snapshot.
+    describeCall.mockResolvedValue(described('member-value', 3))
+    revoke = grant?.()
+    await vi.waitFor(() => {
+      expect(ctx.configForms.describe().getSnapshot().view?.namespaces[0]?.value).toEqual({ preference: 'member-value' })
+      expect(scope.getSnapshot()).toMatchObject({ status: 'ready', value: { preference: 'member-value' }, revision: 3 })
+    })
+
+    // Synchronous revoke-then-grant cancels the deferred reset and reloads cleanly.
+    describeCall.mockResolvedValue(described('third-value', 4))
+    revoke?.()
+    revoke = grant?.()
+    await Promise.resolve()
+    await vi.waitFor(() => {
+      expect(ctx.configForms.describe().getSnapshot().view?.namespaces[0]?.value).toEqual({ preference: 'third-value' })
+    })
+  })
+
+  it('tracks remoteAccess even when remoteAccess mounts asynchronously after ui-settings', async () => {
+    const describeCall = vi.fn()
+      .mockResolvedValueOnce({ ok: false as const, error: { code: 'remote-access/denied', message: 'denied' } })
+      .mockResolvedValueOnce(described('late-user', 5))
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const remote = new TestRemote(ctx, { settings: { describe: describeCall } })
+    remote.$host = { home: undefined, isLoopback: false }
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    await vi.waitFor(() => { expect(describeCall).toHaveBeenCalledTimes(1) })
+
+    let grant: (() => (() => void)) | undefined
+    let revoke: (() => void) | undefined
+    ctx.provide('remoteAccess', {
+      whenAccess: vi.fn((action: string, effect: () => (() => void)) => {
+        if (action === 'settings/describe') grant = effect
+        return () => { revoke?.(); revoke = undefined }
+      }),
+    } as never)
+    await Promise.resolve()
+    expect(grant).toBeDefined()
+    revoke = grant?.()
+    await vi.waitFor(() => {
+      expect(ctx.configForms.describe().getSnapshot().view?.namespaces[0]?.value).toEqual({ preference: 'late-user' })
+    })
+    revoke?.()
+    await Promise.resolve()
+    expect(ctx.configForms.describe().getSnapshot()).toEqual({ status: 'idle', view: undefined, error: null })
+  })
+
+  it('reuses a healthy ready mirror on initial synchronous remoteAccess grant without double-reading', async () => {
+    const describeCall = vi.fn().mockResolvedValue(described('owner-value', 1))
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const remote = new TestRemote(ctx, { settings: { describe: describeCall } })
+    remote.$host = { home: undefined, isLoopback: false }
+    const fiber = ctx.plugin({ inject: [...inject], apply })
+    await fiber.await()
+    await vi.waitFor(() => {
+      expect(ctx.configForms.describe().getSnapshot().status).toBe('ready')
+    })
+    expect(describeCall).toHaveBeenCalledTimes(1)
+
+    // Synchronous initial grant after the mirror is already ready reuses it without issuing a second describe().
+    ctx.provide('remoteAccess', {
+      whenAccess: vi.fn((_action: string, effect: () => (() => void)) => effect()),
+    } as never)
+    await Promise.resolve()
+    expect(describeCall).toHaveBeenCalledTimes(1)
+  })
 })

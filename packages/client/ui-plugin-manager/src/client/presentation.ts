@@ -66,6 +66,7 @@ function platformList(platforms: readonly string[], t: Translate): string {
 const CODE_KEYS = {
   'management-required': 'reasonManagementRequired',
   'unaddressable': 'reasonUnaddressable',
+  'not-owner': 'reasonNotOwner',
   'unknown-plugin': 'reasonUnknownPlugin',
   'invalid-spec': 'reasonInvalidSpec',
   'already-installed': 'reasonAlreadyInstalled',

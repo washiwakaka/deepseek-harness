@@ -4,7 +4,7 @@ import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type { PluginInventoryEntry } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 export type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 import type { PluginEntryId } from '@deepseek-ai/dsh-host-plugin-inventory/types'
-import type {} from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import type { DetailFailureReason } from '@deepseek-ai/dsh-plugin-detail/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
@@ -23,7 +23,18 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 }
 
 /** Reasons a profile control cannot modify its target. */
-export type ReadOnlyReason = 'management-required' | 'unaddressable'
+export type ReadOnlyReason = 'management-required' | 'unaddressable' | 'not-owner'
+
+/** Caller identity resolved for the active plugin-management request. */
+export interface PluginCallerIdentity {
+  /** Stable account identifier matched against persisted bundle ownership. */
+  readonly ownerId: string
+  /** When true, the caller manages every non-protected bundle regardless of owner. */
+  readonly fullControl: boolean
+}
+
+/** Synchronous resolver returning the active request's caller identity, or undefined when unrestricted. */
+export type PluginOwnershipResolver = (invocation: RemoteInvocation | undefined) => PluginCallerIdentity | undefined
 
 /** A package whose declared DSH requirements reject the running DSH version, without an exemption for the exact pair. */
 export interface IncompatiblePlugin {
@@ -112,6 +123,8 @@ export interface BundleInfo {
    * manifest version and no plugin management.
    */
   update?: 'registry' | 'git'
+  /** Account identifier recorded as the installer of this profile bundle, when tracked. */
+  ownerId?: string
   readOnlyReason?: ReadOnlyReason
   error?: ManagementError
   /** The rows the bundle's patch inserts, in declaration order; empty when the patch cannot be read. */

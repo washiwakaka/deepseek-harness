@@ -515,12 +515,15 @@ function Browser({ state, listing, t, face, hooks, language, onInstall, onUpdate
   }
   const toggleMenu = (name: Exclude<OpenMenu, null>): void => { setMenu(menu === name ? null : name) }
   const busy = listing.status === 'loading' && value !== null
+  const canManageSources = state.canManageSources !== false
   return (
     <>
       <div className={css.toolbar} data-discover-toolbar>
         <Menu open={menu === 'market'} onClose={() => { setMenu(null) }} portal autoFocus selectedId={listing.url}
           items={indexItems.map(({ id, label }) => ({ id, label: <span className={css.indexMenuName}>{label}</span> }))}
-          footer={[{ id: 'manage', label: t('manageSources'), icon: <IconSlidersTwoOutlineRegular size={14} /> }]}
+          {...canManageSources
+            ? { footer: [{ id: 'manage', label: t('manageSources'), icon: <IconSlidersTwoOutlineRegular size={14} /> }] }
+            : {}}
           onSelect={(id) => {
             setMenu(null)
             if (id === 'manage') face.toggleSources()
@@ -623,6 +626,7 @@ export function DiscoverSection(props: DiscoverSectionProps): ReactNode {
   const language = props.useLocale(snapshot => snapshot.active)
   const [confirming, setConfirming] = useState<InstallChoice | null>(null)
   useEffect(() => { props.ensure() }, [props.ensure])
+  const canManageSources = state.canManageSources !== false
   let body: ReactNode
   if (state.status === 'idle' || state.status === 'loading') {
     body = <ListSkeleton label={t('loading')} />
@@ -639,9 +643,11 @@ export function DiscoverSection(props: DiscoverSectionProps): ReactNode {
         <PluginArtworkDefault size={48} />
         <p className={css.emptyTitle}>{t('emptyTitle')}</p>
         <p className={css.muted}>{t('emptyDescription')}</p>
-        <Button variant="primary" size="sm" icon={<IconPlusOutlineRegular size={13} />} onClick={props.toggleSources}>
-          {t('addFirstSource')}
-        </Button>
+        {canManageSources ? (
+          <Button variant="primary" size="sm" icon={<IconPlusOutlineRegular size={13} />} onClick={props.toggleSources}>
+            {t('addFirstSource')}
+          </Button>
+        ) : null}
       </div>
     )
   } else {
@@ -657,7 +663,7 @@ export function DiscoverSection(props: DiscoverSectionProps): ReactNode {
   return (
     <div className={css.section} data-plugin-tab="discover">
       {body}
-      <SourcesDialog state={state} t={t} face={face} />
+      {canManageSources ? <SourcesDialog state={state} t={t} face={face} /> : null}
       <ConfirmDialog choice={confirming} t={t} face={face} onCancel={() => { setConfirming(null) }}
         onConfirm={({ entry, version }) => {
           setConfirming(null)

@@ -251,7 +251,28 @@ describe('ui-plugin-manager browser plugin', () => {
     await vi.waitFor(() => { expect(face.hooks.pluginManager.getSnapshot().status).toBe('ready') })
     expect(b.list).toHaveBeenCalledTimes(1)
 
+    const onChange = vi.fn()
+    const offChange = b.ctx.pluginChanges.bundle('dsh-any').subscribe(onChange)
+    const onConfig = vi.fn()
+    const offConfig = face.hooks.configurations.subscribe(onConfig)
+    await face.hooks.configurations.ensure()
+    face.hooks.configurations.acceptView({
+      ns: 'demo', schema: { uid: 0, refs: {} }, value: {}, revision: 1, applies: 'live', secrets: [], autoGenerate: true,
+    })
+    expect(onConfig).toHaveBeenCalled()
+    expect(face.hooks.configurations.getSnapshot().view?.namespaces[0]?.revision).toBe(1)
+    onConfig.mockClear()
+
     b.access!.set(false)
+    expect(onChange).toHaveBeenCalled()
+    offChange()
+    // Disposed grant's frozen configurations observable ignores later mirror writes.
+    face.hooks.configurations.acceptView({
+      ns: 'demo', schema: { uid: 0, refs: {} }, value: {}, revision: 2, applies: 'live', secrets: [], autoGenerate: true,
+    })
+    expect(onConfig).not.toHaveBeenCalled()
+    expect(face.hooks.configurations.getSnapshot().view?.namespaces[0]?.revision).toBe(1)
+    offConfig()
     expect(b.slots.entries('main')).toEqual([])
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     await Promise.resolve()
@@ -259,6 +280,10 @@ describe('ui-plugin-manager browser plugin', () => {
 
     b.access!.set(true)
     expect(b.slots.entries('main')).toHaveLength(1)
+    const nextInjected: object = b.slots.entries('main')[0]!.inject!()
+    const nextFace = nextInjected as PluginManagerFace
+    expect(nextFace.hooks.pluginManager).not.toBe(face.hooks.pluginManager)
+    expect(nextFace.hooks.pluginManager.getSnapshot()).toMatchObject({ packages: [], notice: null })
     await vi.waitFor(() => { expect(b.list).toHaveBeenCalledTimes(2) })
   })
 

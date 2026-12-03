@@ -99,23 +99,46 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-plugin-manager: dictionaries')
   const t = ctx.locale.bind(NS)
   installPluginReference(ctx, t)
-  const controller = new PluginManagerController(ctx)
-  ctx.effect(() => () => { controller.dispose() }, 'ui-plugin-manager: controller')
-  ctx.provide('pluginChanges', { bundle: packageName => controller.observeChanges(packageName) })
+  const configLedger = configLedgerSource(ctx)
+  const tabLedger = tabLedgerSource(ctx)
+  const resolveText = (text: Parameters<typeof ctx.locale.resolveText>[0]): string => ctx.locale.resolveText(text)
+  let activeController: PluginManagerController | undefined
+  const changeListeners = new Set<() => void>()
+  const notifyChanges = (): void => {
+    for (const listener of changeListeners) listener()
+  }
+  ctx.provide('pluginChanges', {
+    bundle: (packageName): HostObservable<boolean> => ({
+      getSnapshot: () => activeController?.observeChanges(packageName).getSnapshot() ?? false,
+      subscribe: (listener) => {
+        changeListeners.add(listener)
+        return () => { changeListeners.delete(listener) }
+      },
+    }),
+  })
   // The page is a global panel: it belongs to the profile, not to a Session,
   // and the sidebar's entry selects it. What is installed and switched on is
   // the page's own; a plugin's configuration arrives through the slots the
   // page declares here, so the page never names a configurable plugin.
-  const configLedger = configLedgerSource(ctx)
-  const face = controller.inject(configLedger, tabLedgerSource(ctx), text => ctx.locale.resolveText(text))
+  let loadedBeforeWithdraw = false
   ctx.remoteAccess.whenAccess('pluginManager/listBundles', function* () {
+    // Each access grant gets a fresh controller so withdrawing access never
+    // leaves previous-user packages, notices, or dialogs behind and never
+    // notifies a disposed `main` registration mid-unmount.
+    const controller = new PluginManagerController(ctx)
+    activeController = controller
+    const offChanges = controller.observeChanges('').subscribe(notifyChanges)
+    const face = controller.inject(configLedger, tabLedger, resolveText)
     // The Host says when what is installed, enabled, or composed changed — from
     // this page, the CLI, or another browser — and streams install output.
     // A page never rendered holds no snapshot to refresh.
     const refresh = (): void => {
       // A profile change can replace a bundle's files, and a restarted Host is read afresh.
       controller.details.reset()
-      if (controller.getSnapshot().status !== 'idle') void controller.load()
+      if (loadedBeforeWithdraw || controller.getSnapshot().status !== 'idle') {
+        loadedBeforeWithdraw = false
+        void controller.load()
+      }
     }
     // Host changes made while access was withdrawn reached no subscription below.
     refresh()
@@ -158,7 +181,10 @@ export function apply(ctx: ClientContext): void {
         },
       }, PluginManagerPage)
       yield ctx.layout.panelInfo.subscribe(() => {
-        if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) instance.actions.setView({ kind: 'list' })
+        if (activeController === controller && ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID
+          && instance.getSnapshot().view.kind !== 'list') {
+          instance.actions.setView({ kind: 'list' })
+        }
       })
       const openList = (): void => {
         ctx.layout.selectPanel(PANEL_ID)
@@ -190,5 +216,14 @@ export function apply(ctx: ClientContext): void {
       label: () => t('panel'),
       locale: NS,
     }, PluginsPanelIcon))
+    // Yielded last so LIFO teardown freezes the controller's observables before
+    // `sidebar.panellist`, `settings.section`, and `main` dispose.
+    yield () => {
+      loadedBeforeWithdraw = controller.getSnapshot().status !== 'idle'
+      offChanges()
+      activeController = undefined
+      controller.dispose()
+      notifyChanges()
+    }
   })
 }

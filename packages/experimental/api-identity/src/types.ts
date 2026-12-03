@@ -39,6 +39,8 @@ export interface IdentityAccountView {
   readonly admin: boolean
   /** True when Config `admins` named this username; it cannot be demoted. */
   readonly seedAdmin: boolean
+  /** True when an admin has disabled sign-in and active sessions for this account. */
+  readonly disabled?: boolean
   /** Host feature groups granted to this account. */
   readonly capabilities?: readonly IdentityCapability[]
   readonly activeLineId: string | null

@@ -20,6 +20,8 @@
     { "path": "../../session/working-directory" },
     { "path": "../../workspace/workspace" },
     { "path": "../../api/remote-access/tsconfig.host.json" },
+    { "path": "../../api/settings-controller" },
+    { "path": "../../boot/plugin-manager" },
     { "path": "../../typert/protocol" },
     { "path": "../identity" }
   ]

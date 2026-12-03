@@ -36,6 +36,7 @@ const storedUserSchema = z.object({
   hash: z.string(),
   n: z.number(),
   role: z.enum(['admin', 'member']).default('member'),
+  disabled: z.boolean().optional(),
   capabilities: z.array(z.enum(IDENTITY_CAPABILITIES)).default([]),
   memberships: z.array(storedMembershipSchema).default([]),
   activeLineId: z.string().optional(),
@@ -54,6 +55,7 @@ export interface StoredLocalUser {
   readonly hash: string
   readonly n: number
   readonly role: 'admin' | 'member'
+  readonly disabled?: boolean
   readonly capabilities?: readonly IdentityCapability[]
   readonly memberships: readonly { readonly lineId: string; readonly modelIds: readonly string[] }[]
   readonly activeLineId?: string
@@ -76,6 +78,7 @@ export function storedUserWithActiveLine(
     hash: user.hash,
     n: user.n,
     role: user.role,
+    ...(user.disabled === true ? { disabled: true } : {}),
     ...(user.capabilities === undefined || user.capabilities.length === 0
       ? {}
       : { capabilities: [...user.capabilities] }),
@@ -97,6 +100,7 @@ export function toStoredUser(row: {
   hash: string
   n: number
   role: 'admin' | 'member'
+  disabled?: boolean | undefined
   capabilities?: readonly IdentityCapability[] | undefined
   memberships: readonly { readonly lineId: string; readonly modelIds: readonly string[] }[]
   activeLineId?: string | undefined
@@ -108,6 +112,7 @@ export function toStoredUser(row: {
     hash: row.hash,
     n: row.n,
     role: row.role,
+    ...(row.disabled === true ? { disabled: true } : {}),
     ...(row.capabilities === undefined || row.capabilities.length === 0
       ? {}
       : { capabilities: [...row.capabilities] }),
@@ -189,6 +194,19 @@ export function parseStoredUsers(record: CredentialRecord | undefined): StoredLo
  */
 export function parseStoredLines(record: CredentialRecord | undefined): StoredLine[] {
   return parsePayload(record).lines
+}
+
+/**
+ * Whether the grant record explicitly carries a persisted `lines` array.
+ * Distinguishes an intentionally emptied line list from a brand-new or legacy
+ * record that has not yet initialized `lines`.
+ * @param record - current grant, or `undefined` when none is stored.
+ * @returns true when the record stores a `lines` array (even if empty).
+ */
+export function hasStoredLines(record: CredentialRecord | undefined): boolean {
+  if (record === undefined || record.kind !== 'grant') return false
+  const payload = record.payload as { readonly lines?: unknown } | null | undefined
+  return typeof payload === 'object' && payload !== null && Array.isArray(payload.lines)
 }
 
 /**

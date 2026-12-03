@@ -573,8 +573,8 @@ function updatesNote(packages: readonly PackageView[], state: PluginManagerState
 
 function updateAvailable(pkg: PackageView): boolean {
   const target = pkg.installTarget
-  // An update removes the installed package first, so a package that cannot be removed offers none.
-  if (!pkg.installed || !pkg.removable || pkg.availability === 'installation' || target === undefined) return false
+  // An update removes the installed package first, so a package that cannot be removed or modified offers none.
+  if (!pkg.installed || !pkg.removable || pkg.readOnlyReason !== undefined || pkg.availability === 'installation' || target === undefined) return false
   return pkg.version !== target.version
     || ((target.spec.startsWith('link:') || pkg.source?.startsWith('link:') === true) && pkg.source !== target.spec)
 }

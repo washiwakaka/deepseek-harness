@@ -181,7 +181,21 @@ export class ConfigFormController<T> implements ConfigForm<T> {
   private derive(): void {
     if (this.disposed) return
     const mirrored = this.mirror.getSnapshot()
-    if (mirrored.view === undefined) return
+    if (mirrored.view === undefined) {
+      this.pendingRevision = undefined
+      const current = this.store.getSnapshot()
+      if (current.status !== 'loading' || current.value !== undefined || current.revision !== undefined || current.writable) {
+        this.store.set({
+          status: 'loading',
+          value: undefined,
+          base: undefined,
+          user: undefined,
+          revision: undefined,
+          writable: false,
+        })
+      }
+      return
+    }
     const { writable } = mirrored.view
     const view = mirrored.view.namespaces.find(candidate => candidate.ns === this.spec.namespace)
     if (view === undefined) {
@@ -239,6 +253,7 @@ export class ConfigForms extends Service {
   readonly developerTools: DeveloperToolsPreference
   private readonly mirror: SettingsDescribeMirror
   private readonly schema: SettingsSchemaService
+  private readonly shouldAutoEnsure: () => boolean
   /**
    * The PROVIDING fiber, kept because a Service reads `ctx` as its *consumer's*
    * fiber: letting a shared form write through the caller's context would make
@@ -254,10 +269,12 @@ export class ConfigForms extends Service {
   constructor(ctx: Context, config: {
     mirror: SettingsDescribeMirror
     schema: SettingsSchemaService
+    shouldAutoEnsure?: () => boolean
   }) {
     super(ctx, 'configForms')
     this.mirror = config.mirror
     this.schema = config.schema
+    this.shouldAutoEnsure = config.shouldAutoEnsure ?? (() => true)
     this.owner = ctx
     this.developerTools = new DeveloperToolsPreference(this.get(DEVELOPER_TOOLS_NAMESPACE))
     ctx.effect(() => async () => {
@@ -288,7 +305,7 @@ export class ConfigForms extends Service {
       this.owner, { namespace: entryId }, this.mirror, this.schema,
     )
     this.forms.set(entryId, form)
-    void this.mirror.ensure()
+    if (this.shouldAutoEnsure()) void this.mirror.ensure()
     return form
   }
 
@@ -317,7 +334,7 @@ export class ConfigForms extends Service {
       }
     }
     const unsubscribe = this.mirror.subscribe(sync)
-    void this.mirror.ensure()
+    if (this.shouldAutoEnsure()) void this.mirror.ensure()
     sync()
     return () => {
       unsubscribe()

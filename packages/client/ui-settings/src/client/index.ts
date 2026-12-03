@@ -1,5 +1,6 @@
 /** Shared configuration forms and their Host describe mirror. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: the ctx.remote merge and the carrier's `connection/reset`
 // lifecycle event, all through the assembly package.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -39,17 +40,52 @@ export function apply(ctx: Context): void {
   // Persistence policy: every authenticated browser persists through the Host document
   // (.agents/notes/implemented/bug-fix/2026-09-15-authenticated-browser-host-preferences.md).
   const mirror = new SettingsDescribeMirror(ctx)
+  let gatedByAccess = ctx.get('remoteAccess') !== undefined
+  let accessAllowed = false
   ctx.effect(() => {
     const disposers = [
-      ctx.remote.$on('settings/document-updated', () => { void mirror.load() }),
-      ctx.on('connection/reset', () => { void mirror.load() }),
+      ctx.remote.$on('settings/document-updated', () => {
+        if (!gatedByAccess || accessAllowed) void mirror.load()
+      }),
+      ctx.on('connection/reset', () => {
+        if (!gatedByAccess || accessAllowed) void mirror.load()
+      }),
     ]
     // The first connection also emits connection/reset, so startup normally
     // costs two reads (budgeted in startup-rpc-budget.e2e.ts). The in-flight
     // fold does not merge them into one; it guarantees at most one pending
     // read at a time and that no invalidation arriving mid-read is lost.
-    void mirror.ensure()
+    if (ctx.get('remoteAccess') === undefined) void mirror.ensure()
     return () => { for (const dispose of disposers) dispose() }
   }, 'ui-settings: describe mirror invalidations')
-  new ConfigForms(ctx, { mirror, schema })
+  ctx.inject(['remoteAccess'], (accessCtx) => {
+    gatedByAccess = true
+    accessAllowed = false
+    let watching = false
+    accessCtx.effect(() => {
+      const dispose = accessCtx.remoteAccess.whenAccess('settings/describe', () => {
+        accessAllowed = true
+        const snap = mirror.getSnapshot()
+        // On initial synchronous grant (e.g. owner startup), reuse any healthy ready/loading read;
+        // on a later false -> true transition (e.g. sign-in) or prior error, always reload fresh settings.
+        if (watching || snap.status === 'idle' || snap.error !== null) {
+          if (watching) mirror.reset()
+          void mirror.load()
+        }
+        return () => {
+          accessAllowed = false
+          // Defer notification by one microtask so sibling access revocations
+          // finish disposing their slot controllers before subscribers update.
+          queueMicrotask(() => { if (!accessAllowed) mirror.reset() })
+        }
+      })
+      watching = true
+      return () => {
+        dispose()
+        gatedByAccess = false
+        accessAllowed = false
+      }
+    }, 'ui-settings: describe mirror access')
+  })
+  new ConfigForms(ctx, { mirror, schema, shouldAutoEnsure: () => !gatedByAccess || accessAllowed })
 }

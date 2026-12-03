@@ -757,6 +757,7 @@ export class PluginManagerController {
   dispose(): void {
     this.disposed = true
     this.details.dispose()
+    this.abortInspect()
     this.registryRead = undefined
     this.request = undefined
     this.generation += 1
@@ -773,11 +774,31 @@ export class PluginManagerController {
     configLedger: HostObservable<ConfigLedger>, pluginTabs: HostObservable<readonly PluginTab[]>, resolveText: PluginManagerFace['resolveText'],
   ): PluginManagerFace {
     const details = this.details
+    // Freeze external observables once this grant disposes so sibling teardown
+    // (`settings.section`, `plugins.tab`, or `ui-settings` mirror reset) cannot
+    // re-render a dying `main` slot before SlotCore's microtask unmounts it.
+    const freeze = <T>(source: HostObservable<T>): HostObservable<T> => {
+      let last = source.getSnapshot()
+      return {
+        getSnapshot: () => this.disposed ? last : (last = source.getSnapshot()),
+        subscribe: listener => source.subscribe(() => { if (!this.disposed) listener() }),
+      }
+    }
+    const rawConfigurations = this.ctx.configForms.describe()
+    const configurations: PluginManagerFace['hooks']['configurations'] = {
+      ...freeze(rawConfigurations),
+      ensure: () => rawConfigurations.ensure(),
+      acceptView: (view) => { rawConfigurations.acceptView(view) },
+    }
     return {
       resolveText,
       hooks: {
-        pluginManager: this.store, configLedger, pluginTabs, configurations: this.ctx.configForms.describe(),
-        bundleDetails: details.store, locale: this.ctx.locale,
+        pluginManager: this.store,
+        configLedger: freeze(configLedger),
+        pluginTabs: freeze(pluginTabs),
+        configurations,
+        bundleDetails: details.store,
+        locale: this.ctx.locale,
       },
       loadDetail: (name, version, language, fromNpm) => { details.load(name, version, language, fromNpm) },
       retryDetail: (name, version, language, fromNpm) => { details.retry(name, version, language, fromNpm) },

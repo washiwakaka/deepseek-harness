@@ -390,4 +390,81 @@ describe('collaboration identity posts', () => {
       text: 'hello',
     })
   })
+
+  it('blocks disabled identity accounts from fallback Config actors and immediately drops their ACL access', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    new MemoryCredentials(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    const storageRoot = mkdtempSync(join(tmpdir(), 'dsh-collab-disabled-acl-'))
+    roots.push(storageRoot)
+    await ctx.plugin(JsonlSessionPersistence, { root: storageRoot })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(IdentityService, { admins: ['alice'] })
+    // Intentionally include a Config actor with the same id as a registered user (`bob`).
+    await ctx.plugin(CollaborationService, {
+      actors: [
+        { id: 'bob', kind: 'human', name: 'Config Bob' },
+        { id: 'guest-bot', kind: 'human', name: 'Config Guest' },
+      ],
+    })
+    await ctx.plugin(RemoteAccessService)
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([]))
+    await ctx.identity.registerPassword('alice', 'AlicePass1', 'Alice')
+    await ctx.identity.registerPassword('bob', 'BobPass123', 'Bob')
+    const alicePeer = caller(ctx, 'peer-alice' as PeerId)
+    const bobPeer = caller(ctx, 'peer-bob' as PeerId)
+    await alicePeer.identity.loginPassword('alice', 'AlicePass1')
+    await bobPeer.identity.loginPassword('bob', 'BobPass123')
+    await ctx.identity.loginPassword('alice', 'AlicePass1')
+    const room = await ctx.agentLoop.create(SessionId('team-room'), { provider: 'mock', model: 'mock' })
+    await ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: 'hi @bob',
+      mentions: [ActorId('bob')],
+    })
+    // Before disable: no duplicate `bob` in listActors, and Bob can read the room.
+    expect(ctx.collaboration.listActors().filter(actor => actor.id === ActorId('bob'))).toHaveLength(1)
+    const bobPrincipal = { kind: 'local-identity' as const, browserSessionId: 'peer-bob' as PeerId }
+    expect(ctx.remoteAccess.decide({
+      principal: bobPrincipal,
+      action: 'session/list',
+      resources: [{ kind: 'session', id: room.session.id }],
+    }).kind).toBe('allow')
+
+    // Disable Bob: Config `bob` must not resurrect in listActors or mentions, and Bob's ACL drops immediately.
+    await alicePeer.identity.setAccountDisabled('bob', true)
+    expect(ctx.collaboration.listActors().some(actor => actor.id === ActorId('bob'))).toBe(false)
+    expect(ctx.collaboration.listActors().some(actor => actor.id === ActorId('guest-bot'))).toBe(true)
+    await expect(ctx.collaboration.postMessage(room.session, {
+      actorId: ActorId('alice'),
+      text: 'ping @bob',
+      mentions: [ActorId('bob')],
+    })).rejects.toMatchObject({ code: 'COLLAB_UNKNOWN_ACTOR' })
+    expect(ctx.remoteAccess.decide({
+      principal: bobPrincipal,
+      action: 'session/list',
+      resources: [{ kind: 'session', id: room.session.id }],
+    }).kind).not.toBe('allow')
+    expect(ctx.remoteAccess.decide({
+      principal: bobPrincipal,
+      action: 'identity/changePassword',
+      resources: [{ kind: 'global' }],
+    }).kind).not.toBe('allow')
+
+    // Re-enable Bob, log in again, then reset Bob's password: ACL drops immediately again.
+    await alicePeer.identity.setAccountDisabled('bob', false)
+    await bobPeer.identity.loginPassword('bob', 'BobPass123')
+    expect(ctx.remoteAccess.decide({
+      principal: bobPrincipal,
+      action: 'identity/changePassword',
+      resources: [{ kind: 'global' }],
+    }).kind).toBe('allow')
+    await alicePeer.identity.resetPassword('bob', 'BobReset99')
+    expect(ctx.remoteAccess.decide({
+      principal: bobPrincipal,
+      action: 'identity/changePassword',
+      resources: [{ kind: 'global' }],
+    }).kind).not.toBe('allow')
+  })
 })

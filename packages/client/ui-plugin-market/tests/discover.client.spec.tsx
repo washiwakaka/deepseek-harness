@@ -558,4 +558,13 @@ describe('DiscoverSection', () => {
     expect(card('dsh-a').getByText(/^1\.0\.0 · Jane · 2026年9月/)).toBeTruthy()
     expect(card('dsh-b').getByText(zh.statusInstalled)).toBeTruthy()
   })
+
+  it('hides source management controls when canManageSources is false', () => {
+    const { set } = renderTab({ canManageSources: false, editing: true })
+    expect(screen.queryByRole('dialog', { name: en.sourcesTitle })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Switch plugin index/ }))
+    expect(screen.queryByRole('menuitem', { name: en.manageSources })).toBeNull()
+    set({ listing: null, indexes: [] })
+    expect(screen.queryByRole('button', { name: en.addFirstSource })).toBeNull()
+  })
 })
