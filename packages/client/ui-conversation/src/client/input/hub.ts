@@ -368,8 +368,8 @@ export class InputHub implements SessionInputResolver {
     accept: () => void,
     shell?: SessionInputShell,
   ): Promise<SubmitOutcome> {
-    const occurrences = shell?.snapshot.occurrences ?? []
-    if (attachmentIds.length === 0 && occurrences.length > 0) {
+    if (text !== '' || attachmentIds.length > 0) {
+      const occurrences = shell?.snapshot.occurrences ?? []
       const outcome = await this.rootCtx.serial('conversation/before-send', {
         sessionId: String(session.sessionId),
         text,

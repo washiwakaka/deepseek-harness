@@ -4,10 +4,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
   admitRoomContext,
   branchInfoOf,
+  claimRoom,
   firstHumanId,
   isNoHumanPostError,
   leaveRoom,
   postBranchDraft,
+  postErrorText,
   postRoomDraft,
   publishFromChild,
   removeOccupant,
@@ -216,5 +218,28 @@ describe('postRoomDraft', () => {
       setBranchWorkspace: vi.fn(async () => ({ ok: false as const, error: refusedError })),
     })
     await expect(setBranchWorkspace(refused, sessionId, 'bob', 'ws-fe')).rejects.toBe(refusedError)
+  })
+
+  it('claims an unclaimed room and surfaces claimRoom failures', async () => {
+    const okApi = remote({ claimRoom: vi.fn(async () => ({ ok: true as const, value: undefined })) })
+    await expect(claimRoom(okApi, sessionId, 'alice')).resolves.toBeUndefined()
+    const claimErr = new RemoteError('collaboration/forbidden', 'already claimed', { actorId: 'alice' })
+    const errApi = remote({ claimRoom: vi.fn(async () => ({ ok: false as const, error: claimErr })) })
+    await expect(claimRoom(errApi, sessionId, 'alice')).rejects.toBe(claimErr)
+  })
+
+  it('formats postErrorText for missing-human, RemoteError, Error, and unknown rejections', () => {
+    expect(postErrorText(
+      new RemoteError('collaboration/invalid-argument', 'no human occupant', { reason: 'no human occupant' }),
+      'fallback',
+      'no-human',
+    )).toBe('no-human')
+    expect(postErrorText(
+      new RemoteError('collaboration/failed', 'busy', { reason: 'busy' }),
+      'fallback',
+      'no-human',
+    )).toBe('busy')
+    expect(postErrorText(new Error('network'), 'fallback', 'no-human')).toBe('network')
+    expect(postErrorText(42, 'fallback', 'no-human')).toBe('fallback')
   })
 })

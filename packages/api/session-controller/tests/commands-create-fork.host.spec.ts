@@ -66,15 +66,23 @@ describe('Session creation failures', () => {
     const createSession = vi.fn(publishedSession(ctx, brandString<SessionId>('session-minted')))
     const controller = new SessionCommandController(ctx, controllerAgents(ctx, { createSession }), '/default-workspace')
 
+    const events: Array<{ sessionId: SessionId; peerId?: string }> = []
+    ctx.on('api-session/conversation-created', ({ agent, peerId }) => {
+      events.push({ sessionId: agent.id, ...(peerId === undefined ? {} : { peerId }) })
+    })
     const created = await controller.create({})
     const withPeer = new SessionCommandController(
-      ctx.extend({ invocation: { peer: { id: 'peer-1' } } as never }),
+      ctx,
       controllerAgents(ctx, { createSession: publishedSession(ctx, brandString<SessionId>('session-minted-2')) }),
       '/default-workspace',
     )
-    await withPeer.create({})
+    await withPeer.create({}, 'peer-1')
 
     expect(created).toEqual({ sessionId: 'session-minted' })
+    expect(events).toEqual([
+      { sessionId: brandString<SessionId>('session-minted') },
+      { sessionId: brandString<SessionId>('session-minted-2'), peerId: 'peer-1' },
+    ])
     expect(createSession).toHaveBeenCalledOnce()
     const request = createSession.mock.calls[0]?.[0]
     expect(request?.cwd).toBe('/default-workspace')
@@ -294,17 +302,20 @@ describe('Session fork failures', () => {
       composeAgent: () => Promise.resolve({ agentPreset: 'minimal', setup: () => {} }),
     }), '/default')
 
+    const events: Array<{ sessionId: SessionId; peerId?: string }> = []
+    ctx.on('api-session/conversation-created', ({ agent, peerId }) => {
+      events.push({ sessionId: agent.id, ...(peerId === undefined ? {} : { peerId }) })
+    })
     const forked = await controller.fork({ sessionId: source.id })
     expect(forked.sessionId).toMatch(/^session-/)
     const options = create.mock.calls[0]?.[0]
     if (options === undefined) throw new Error('Agent creation was not attempted')
     expect(options.meta?.agentPreset).toBe('minimal')
-    const withPeer = new SessionCommandController(
-      ctx.extend({ invocation: { peer: { id: 'peer-1' } } as never }),
-      controllerAgents(ctx),
-      '/default',
-    )
-    await withPeer.fork({ sessionId: source.id })
+    const forkedWithPeer = await controller.fork({ sessionId: source.id }, 'peer-1')
+    expect(events).toEqual([
+      { sessionId: forked.sessionId },
+      { sessionId: forkedWithPeer.sessionId, peerId: 'peer-1' },
+    ])
     await ctx.fiber.dispose()
   })
 })

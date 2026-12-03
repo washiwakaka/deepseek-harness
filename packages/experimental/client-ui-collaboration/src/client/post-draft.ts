@@ -324,3 +324,17 @@ export function isNoHumanPostError(error: unknown): boolean {
     && remote.code === 'collaboration/invalid-argument'
     && remote.details.reason === 'no human occupant'
 }
+
+/**
+ * Localized failure message for a room post, branch mention, or publish rejection.
+ * @param reason - thrown rejection from a collaboration Remote call.
+ * @param fallback - generic localized failure copy when `reason` has no message.
+ * @param noHuman - localized copy when the roster has no human occupant.
+ * @returns user-visible failure copy.
+ */
+export function postErrorText(reason: unknown, fallback: string, noHuman: string): string {
+  if (isNoHumanPostError(reason)) return noHuman
+  const remote = remoteErrorOf(reason)
+  if (remote !== undefined) return remote.message
+  return reason instanceof Error ? reason.message : fallback
+}

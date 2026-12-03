@@ -150,18 +150,14 @@ function renderPost(overrides: {
   actors?: readonly { id: string; kind: 'human' | 'ai'; name: string }[]
   mentionModels?: readonly { id: string; kind: 'human' | 'ai'; name: string }[]
   occurrences?: readonly { source: string; ref: string }[]
-  post?: (text: string, mentions: readonly string[]) => Promise<void>
-  promptWithRoom?: (text: string, mentions: readonly string[]) => Promise<void>
-  thinking?: (value: boolean) => void
   publish?: () => Promise<void>
   branchInfo?: (sessionId: string) => Promise<boolean>
   sessionId?: string
   branchIds?: readonly string[]
   setDraft?: (value: string) => void
+  selectWorkspace?: (workspaceId: string | undefined) => void
+  renderFactorySlot?: (name: string, input: never) => unknown
 } = {}) {
-  const post = overrides.post ?? vi.fn(async () => {})
-  const promptWithRoom = overrides.promptWithRoom ?? vi.fn(async () => {})
-  const thinking = overrides.thinking ?? vi.fn()
   const publish = overrides.publish ?? vi.fn(async () => {})
   const setDraft = overrides.setDraft ?? vi.fn()
   const actors = overrides.actors ?? humans
@@ -177,11 +173,10 @@ function renderPost(overrides: {
     }))}
     inputActions={{ setDraft } as never}
     sessionId={SessionId(overrides.sessionId ?? 'room')}
-    post={post}
-    promptWithRoom={promptWithRoom}
     publish={publish}
     branchInfo={overrides.branchInfo ?? vi.fn(async () => false)}
-    thinking={thinking}
+    selectWorkspace={overrides.selectWorkspace}
+    renderFactorySlot={overrides.renderFactorySlot as never}
     useActors={selectRoster({
       actors,
       selectedHumanId,
@@ -190,7 +185,7 @@ function renderPost(overrides: {
     })}
     useSessions={selectList()}
   /> as never)
-  return { post, promptWithRoom, thinking, publish, setDraft }
+  return { publish, setDraft }
 }
 
 function renderPublishAction(publishReply: (messageId: string) => Promise<void>) {
@@ -417,165 +412,56 @@ describe('collaboration-room views', () => {
     expect(screen.getByRole('status', { name: 'Deep diving' }).textContent).toContain('Deep diving')
   })
 
-  it('posts the trimmed draft and clears it', async () => {
-    const { post, setDraft } = renderPost({ draft: '  hello  ' })
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    await vi.waitFor(() => { expect(post).toHaveBeenCalledWith('hello', []) })
-    expect(setDraft).toHaveBeenCalledWith('')
+  it('omits extra room send buttons and renders nothing in a room without workspace controls', () => {
+    renderPost({ draft: '  hello  ' })
+    expect(screen.queryByRole('button', { name: 'Post the draft to the collaboration room' })).toBeNull()
+    expect(screen.queryByRole('button', { name: "Send the draft and room transcript to this conversation's model" })).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('treats missing occurrences and mention models as empty', () => {
-    render(<PostButton
-      t={t}
-      useInput={(select: (state: InputState) => InputState) => select({
-        ...inputState({ draft: 'hello', phase: 'plain' }),
-        occurrences: undefined,
-      } as never)}
-      inputActions={{ setDraft: vi.fn() } as never}
-      sessionId={SessionId('room')}
-      post={vi.fn(async () => {})}
-      promptWithRoom={vi.fn(async () => {})}
-      publish={vi.fn(async () => {})}
-      branchInfo={vi.fn(async () => false)}
-      thinking={vi.fn()}
-      useActors={(select: (snapshot: ActorRosterSnapshot) => unknown) => select({
-        actors: humans,
-        selectedHumanId: 'alice',
-        thinking: false,
-        branchIds: [],
-        selectedAiId: undefined,
-        localAccounts: false,
-      } as never)}
-      useSessions={selectList()}
-    /> as never)
-    expect(screen.getByRole('button', { name: 'Post the draft to the collaboration room' })).toBeTruthy()
-  })
-
-  it('sends the trimmed draft with room context and clears it', async () => {
-    const { promptWithRoom, setDraft, thinking } = renderPost({ draft: '  hello  ' })
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
-    await vi.waitFor(() => { expect(promptWithRoom).toHaveBeenCalledWith('hello', []) })
-    expect(thinking).toHaveBeenCalledWith(true)
-    expect(thinking).toHaveBeenCalledWith(false)
-    expect(setDraft).toHaveBeenCalledWith('')
-  })
-
-  it('passes model chips as mentions on post', async () => {
-    const { post } = renderPost({
-      draft: '@Qwen-Plus hello',
-      mentionModels: [{ id: 'qwen-token-plan/qwen-plus', kind: 'ai', name: 'Qwen-Plus' }],
-      occurrences: [
-        { source: 'models', ref: 'qwen-token-plan/qwen-plus' },
-        { source: 'files', ref: '/tmp/a' },
-        { source: 'models', ref: 'alice' },
-        { source: 'models', ref: 'qwen-token-plan/qwen-plus' },
-      ],
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    await vi.waitFor(() => {
-      expect(post).toHaveBeenCalledWith('@Qwen-Plus hello', ['qwen-token-plan/qwen-plus'])
-    })
-  })
-
-  it('passes model chips as mentions on send with room', async () => {
-    const { promptWithRoom } = renderPost({
-      draft: '@Qwen-Plus hello',
-      mentionModels: [{ id: 'qwen-token-plan/qwen-plus', kind: 'ai', name: 'Qwen-Plus' }],
-      occurrences: [{ source: 'models', ref: 'qwen-token-plan/qwen-plus' }],
-    })
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
-    await vi.waitFor(() => {
-      expect(promptWithRoom).toHaveBeenCalledWith('@Qwen-Plus hello', ['qwen-token-plan/qwen-plus'])
-    })
-  })
-
-  it('keeps the draft when send with room fails', async () => {
-    const { setDraft, thinking } = renderPost({
-      promptWithRoom: async () => {
-        throw new Error('flush failed')
-      },
-    })
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
-    await vi.waitFor(() => {
-      expect(screen.getByRole('status').textContent).toContain('flush failed')
-    })
-    expect(thinking).toHaveBeenCalledWith(true)
-    expect(thinking).toHaveBeenCalledWith(false)
-    expect(setDraft).not.toHaveBeenCalled()
-  })
-
-  it('ignores a settled post after unmount', async () => {
-    let resolvePost: (() => void) | undefined
-    const post = vi.fn(() => new Promise<void>((resolve) => { resolvePost = resolve }))
-    const setDraft = vi.fn()
-    const thinking = vi.fn()
-    const view = render(<PostButton
-      t={t}
-      useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello', phase: 'plain' }))}
-      inputActions={{ setDraft } as never}
-      post={post}
-      promptWithRoom={vi.fn(async () => {})}
-      branchInfo={vi.fn(async () => false)}
-      thinking={thinking}
-      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
-      useSessions={selectList()}
-    /> as never)
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    view.unmount()
-    expect(thinking).toHaveBeenCalledWith(false)
-    resolvePost?.()
-    await Promise.resolve()
-    expect(setDraft).not.toHaveBeenCalled()
-  })
-
-  it('ignores a refused post after unmount', async () => {
-    let rejectPost: ((reason: unknown) => void) | undefined
-    const post = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectPost = reject }))
+  it('ignores a settled publish after unmount', async () => {
+    let resolvePublish: (() => void) | undefined
+    const publish = vi.fn(() => new Promise<void>((resolve) => { resolvePublish = resolve }))
     const view = render(<PostButton
       t={t}
       useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello', phase: 'plain' }))}
       inputActions={{ setDraft: vi.fn() } as never}
-      post={post}
-      promptWithRoom={vi.fn(async () => {})}
-      branchInfo={vi.fn(async () => false)}
-      thinking={vi.fn()}
-      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      sessionId={SessionId('child-1')}
+      publish={publish}
+      branchInfo={vi.fn(async () => true)}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', branchIds: ['child-1'] })}
       useSessions={selectList()}
     /> as never)
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
+    fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     view.unmount()
-    rejectPost?.(new Error('flush failed'))
+    resolvePublish?.()
     await Promise.resolve()
   })
 
-  it('ignores a settled prompt after unmount', async () => {
-    let resolvePrompt: (() => void) | undefined
-    const promptWithRoom = vi.fn(() => new Promise<void>((resolve) => { resolvePrompt = resolve }))
-    const setDraft = vi.fn()
+  it('ignores a refused publish after unmount', async () => {
+    let rejectPublish: ((reason: unknown) => void) | undefined
+    const publish = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectPublish = reject }))
     const view = render(<PostButton
       t={t}
       useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello', phase: 'plain' }))}
-      inputActions={{ setDraft } as never}
-      post={vi.fn(async () => {})}
-      promptWithRoom={promptWithRoom}
-      branchInfo={vi.fn(async () => false)}
-      thinking={vi.fn()}
-      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice' })}
+      inputActions={{ setDraft: vi.fn() } as never}
+      sessionId={SessionId('child-1')}
+      publish={publish}
+      branchInfo={vi.fn(async () => true)}
+      useActors={selectRoster({ actors: humans, selectedHumanId: 'alice', branchIds: ['child-1'] })}
       useSessions={selectList()}
     /> as never)
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
+    fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     view.unmount()
-    resolvePrompt?.()
+    rejectPublish?.(new Error('flush failed'))
     await Promise.resolve()
-    expect(setDraft).not.toHaveBeenCalled()
   })
 
   it('publishes the latest branch answer onto the room', async () => {
-    const { publish, post } = renderPost({ sessionId: 'child-1', branchIds: ['child-1'] })
+    const { publish } = renderPost({ sessionId: 'child-1', branchIds: ['child-1'] })
     expect(screen.queryByRole('button', { name: 'Post the draft to the collaboration room' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     await vi.waitFor(() => { expect(publish).toHaveBeenCalled() })
-    expect(post).not.toHaveBeenCalled()
   })
 
   it('offers publish on a projected owned branch without a remembered id', () => {
@@ -616,7 +502,7 @@ describe('collaboration-room views', () => {
   })
 
   it('offers publish after a reload when the Host identifies the Session as a branch', async () => {
-    const { publish, post } = renderPost({
+    const { publish } = renderPost({
       sessionId: 'child-9',
       branchInfo: vi.fn(async () => true),
     })
@@ -625,7 +511,6 @@ describe('collaboration-room views', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     await vi.waitFor(() => { expect(publish).toHaveBeenCalled() })
-    expect(post).not.toHaveBeenCalled()
   })
 
   it('labels publish on a sub-branch as pushing to its parent branch', async () => {
@@ -857,95 +742,71 @@ describe('collaboration-room views', () => {
     expect(screen.queryByRole('button', { name: 'Publish this answer to the room' })).toBeNull()
   })
 
-  it('survives a failed branch query and surfaces a partial-post warning', async () => {
-    const rejected = renderPost({ branchInfo: vi.fn(async () => { throw new Error('offline') }) })
-    void rejected
-    await Promise.resolve()
-    expect(screen.getByRole('button', { name: 'Post the draft to the collaboration room' })).toBeTruthy()
-    cleanup()
-    renderPost({ post: vi.fn(async () => 'some models could not start' as never) })
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    await vi.waitFor(() => { expect(screen.getByRole('status').textContent).toBe('some models could not start') })
-  })
-
-  it('does not post a blank draft', () => {
-    const { post, promptWithRoom } = renderPost({ draft: '   ' })
-    expect(screen.getByRole('button', { name: 'Post the draft to the collaboration room' })).toHaveProperty('disabled', true)
-    expect(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
-    expect(post).not.toHaveBeenCalled()
-    expect(promptWithRoom).not.toHaveBeenCalled()
-  })
-
-  it('does not prompt while the conversation is running', () => {
-    const { promptWithRoom } = renderPost({ phase: 'running' })
-    expect(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
-    expect(promptWithRoom).not.toHaveBeenCalled()
-  })
-
-  it('does not post without a selected human', () => {
-    const { post } = renderPost({ selectedHumanId: undefined, actors: [] })
-    expect(screen.getByRole('button', { name: 'Post the draft to the collaboration room' })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    expect(post).not.toHaveBeenCalled()
-  })
-
-  it('does not post while a human roster has no selection', () => {
-    const { post } = renderPost({ selectedHumanId: undefined })
-    expect(screen.getByRole('button', { name: 'Post the draft to the collaboration room' })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
-    expect(post).not.toHaveBeenCalled()
-  })
-
-  it('shows a missing-human notice', async () => {
+  it('survives a failed branch query and reports publish failure notices', async () => {
     renderPost({
-      post: async () => {
+      branchInfo: vi.fn(async () => { throw new Error('offline') }),
+      selectWorkspace: vi.fn(),
+      renderFactorySlot: () => null,
+    })
+    await Promise.resolve()
+    expect(screen.getByRole('button', { name: 'workspace.targetAria' })).toBeTruthy()
+    cleanup()
+
+    renderPost({
+      sessionId: 'child-1',
+      branchIds: ['child-1'],
+      publish: async () => {
         throw new RemoteError('collaboration/invalid-argument', 'no human occupant', { reason: 'no human occupant' })
       },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
+    fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     await vi.waitFor(() => {
       expect(screen.getByRole('status').textContent).toContain('No human occupant is configured')
     })
-  })
+    cleanup()
 
-  it('shows a local failure notice and keeps the draft', async () => {
-    const { setDraft } = renderPost({
-      post: async () => {
-        throw new Error('flush failed')
-      },
+    renderPost({
+      sessionId: 'child-1',
+      branchIds: ['child-1'],
+      publish: async () => { throw new Error('flush failed') },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
+    fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     await vi.waitFor(() => {
       expect(screen.getByRole('status').textContent).toContain('flush failed')
     })
-    expect(setDraft).not.toHaveBeenCalled()
-  })
+    cleanup()
 
-  it('shows a RemoteError message', async () => {
     renderPost({
-      promptWithRoom: async () => {
+      sessionId: 'child-1',
+      branchIds: ['child-1'],
+      publish: async () => {
         throw new RemoteError('collaboration/failed', 'session is busy', { reason: 'session is busy' })
       },
     })
-    fireEvent.click(screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }))
+    fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     await vi.waitFor(() => {
       expect(screen.getByRole('status').textContent).toContain('session is busy')
     })
-  })
+    cleanup()
 
-  it('shows a generic failure when the rejection is not an Error', async () => {
     renderPost({
-      post: async () => {
-        throw 1
-      },
+      sessionId: 'child-1',
+      branchIds: ['child-1'],
+      publish: async () => { throw 1 },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Post the draft to the collaboration room' }))
+    fireEvent.click(screen.getByRole('button', { name: "Post this branch's latest answer to the collaboration room" }))
     await vi.waitFor(() => {
       expect(screen.getByRole('status').textContent).toContain('Could not post')
     })
+  })
+
+  it('disables workspace picker while running or unsigned', () => {
+    renderPost({ phase: 'running', selectWorkspace: vi.fn(), renderFactorySlot: () => null })
+    expect(screen.getByRole('button', { name: 'workspace.targetAria' })).toHaveProperty('disabled', true)
+    cleanup()
+
+    renderPost({ selectedHumanId: undefined, actors: [], selectWorkspace: vi.fn(), renderFactorySlot: () => null })
+    expect(screen.getByRole('button', { name: 'workspace.targetAria' })).toHaveProperty('disabled', true)
   })
 
   it('lets the user choose an existing or newly created folder workspace via workspace.picker', () => {
@@ -1748,22 +1609,21 @@ describe('collaboration-room views', () => {
     expect(screen.queryByRole('button', { name: 'Leave room' })).toBeNull()
     cleanup()
 
-    // Unsigned user cannot click Send with room.
-    renderPost({ selectedHumanId: undefined, draft: 'hello' })
-    expect((screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }) as HTMLButtonElement).disabled).toBe(true)
+    // Unsigned user cannot use the room workspace picker.
+    renderPost({ selectedHumanId: undefined, draft: 'hello', selectWorkspace: vi.fn(), renderFactorySlot: () => null })
+    expect((screen.getByRole('button', { name: 'workspace.targetAria' }) as HTMLButtonElement).disabled).toBe(true)
     cleanup()
 
-    // Admin viewing another human's branch sees no publish or room-post controls.
+    // Admin viewing another human's branch sees no publish or workspace controls.
     render(<PostButton
       t={t}
       useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello' }))}
       inputActions={{ setDraft: vi.fn() } as never}
       sessionId={SessionId('alice-branch')}
-      post={vi.fn(async () => undefined)}
-      promptWithRoom={vi.fn(async () => undefined)}
       publish={vi.fn(async () => {})}
       branchInfo={vi.fn(async () => ({ branch: true, owned: false }))}
-      thinking={vi.fn()}
+      selectWorkspace={vi.fn()}
+      renderFactorySlot={() => null}
       useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
       useSessions={selectList()}
     /> as never)
@@ -1806,15 +1666,13 @@ describe('collaboration-room views', () => {
       useInput={(select: (state: InputState) => InputState) => select(inputState({ draft: 'hello' }))}
       inputActions={{ setDraft: vi.fn() } as never}
       sessionId={foreignRoomId}
-      post={vi.fn(async () => undefined)}
-      promptWithRoom={vi.fn(async () => undefined)}
       publish={vi.fn(async () => {})}
       branchInfo={vi.fn(async () => ({ branch: false, owned: false }))}
-      thinking={vi.fn()}
+      selectWorkspace={vi.fn()}
+      renderFactorySlot={() => null}
       useActors={selectRoster({ actors: humans, selectedHumanId: 'bob' })}
       useSessions={selectList(foreignRoomList)}
     /> as never)
-    expect((screen.getByRole('button', { name: 'Post the draft to the collaboration room' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: "Send the draft and room transcript to this conversation's model" }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'workspace.targetAria' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

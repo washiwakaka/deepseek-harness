@@ -278,7 +278,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('create')
   create(request: SessionCreateRequest): Promise<SessionCreateValue> {
-    return this.commands.create(request)
+    return this.commands.create(request, this.ctx.invocation?.peer.id)
   }
 
   /**
@@ -425,7 +425,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('fork')
   fork(request: SessionForkRequest): Promise<SessionForkValue> {
-    return this.commands.fork(request)
+    return this.commands.fork(request, this.ctx.invocation?.peer.id)
   }
 
   /**
