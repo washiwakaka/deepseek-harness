@@ -71,6 +71,15 @@ declare module '@deepseek-ai/cordis' {
     /** Client access answers for the calling Peer. */
     remoteAccess: ClientRemoteAccess
   }
+
+  interface Events {
+    /**
+     * One resource kind's granted entries changed in the calling Peer's access snapshot.
+     * @mode emit
+     * @param kind - declared Typert resource kind whose grants changed.
+     */
+    'remote-access/resources-changed'(kind: TypertResourceKind): void
+  }
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -129,7 +138,7 @@ export async function mountAccess(
   } satisfies RootStandardSourceContribution)
   const unmount = await ctx.remote.$mount(contribution)
   const follow = ctx.inject(['remote.remoteAccess'], (remoteCtx) => {
-    const control = createAccessStream(remoteCtx.remote, state, remoteCtx.logger)
+    const control = createAccessStream(remoteCtx, remoteCtx.remote, state, remoteCtx.logger)
     control.start()
     remoteCtx.effect(() => async () => { await control.dispose() }, 'remote-access.client.follow')
   })
@@ -145,6 +154,7 @@ export async function mountAccess(
  * owner's answers and turns a non-owner's answers false.
  */
 function createAccessStream(
+  ctx: Context,
   remote: ClientRemote,
   state: ClientAccessState,
   logger: Context['logger'],
@@ -156,11 +166,16 @@ function createAccessStream(
       ? new RemoteStreamCarrierError('Remote access stream ended without a terminal result')
       : new Error('Remote access stream ended before its opening snapshot'),
   })
+  const notifyChanged = (kinds: readonly string[]): void => {
+    for (const kind of kinds) {
+      ctx.emit('remote-access/resources-changed', kind as TypertResourceKind)
+    }
+  }
   return new RemoteSnapshotStream<Baseline, IncrementFrame>(stream, {
     name: 'Remote access stream',
     isSnapshot: (frame): frame is Baseline => frame.type === 'baseline',
-    replace: (frame) => { state.replace(frame) },
-    update: (frame) => { state.update(frame) },
+    replace: (frame) => { notifyChanged(state.replace(frame)) },
+    update: (frame) => { notifyChanged(state.update(frame)) },
     failed: (error) => {
       // Only a non-owner's answers turn false after a terminal failure, so only its report names the recovery.
       if (state.owner) logger.error('access snapshot stream failed; owner access answers are unaffected', error)

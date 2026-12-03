@@ -28,6 +28,14 @@ export interface RoomOccupancy {
    * emptied historical room is never opened back up for strangers to claim.
    */
   readonly everOccupied?: boolean
+  /**
+   * True when the room has real activity (room messages, user messages, opened
+   * branches, or more than one occupant) rather than being an untouched
+   * single-occupant blank draft. Untouched blank drafts do not expose an
+   * otherwise inaccessible Workspace; `undefined` keeps pre-flag behavior for
+   * hand-built facts.
+   */
+  readonly hasActivity?: boolean
 }
 
 /** Account fields the policy reads from `ctx.identity`. */
@@ -36,6 +44,15 @@ export interface LocalIdentityPolicyAccount {
   readonly admin: boolean
   readonly seedAdmin?: boolean
   readonly capabilities?: readonly IdentityCapability[]
+}
+
+/** Workspace fields the policy reads from `ctx.workspaceRegistry`. */
+export interface ListedWorkspace {
+  readonly id: WorkspaceId
+  /** Session ids attached to this Workspace. */
+  readonly sessionIds: readonly SessionId[]
+  /** Account ids that explicitly created or opened this Workspace through the Host. */
+  readonly ownerIds?: readonly string[]
 }
 
 /** Synchronous Host state the overlay session policy reads. */
@@ -56,12 +73,11 @@ export interface LocalIdentityAccessFacts {
   /** Registered Remote endpoints and forwarded events for full-capability `seedAdmin` accounts. */
   fullGlobalActions?: () => readonly RemoteAccessAction[]
   /**
-   * Durable Workspaces listed for every signed-in account.
-   * `session/create` names its Workspace as a resource, so this list must
-   * include every Workspace the account may open or the Gateway denies
-   * creation.
+   * Durable Workspaces known to the Host registry. Admins see every Workspace;
+   * ordinary accounts see only Workspaces that contain a Session they can read
+   * or that they explicitly created or opened.
    */
-  listedWorkspaces?: () => readonly WorkspaceId[]
+  listedWorkspaces?: () => readonly ListedWorkspace[]
 }
 
 /** Calls an unsigned browser may make so the account chip and an empty Session list still load. */
@@ -462,6 +478,7 @@ export function createLocalIdentityAccessPolicy(
       const writeIds = new Set<string>()
       const creatorIds = new Set<string>()
       const readIds = new Set<string>()
+      const workspaceVisibleSessionIds = new Set<string>()
       const claimIds = new Set<string>()
       for (const sessionId of listed) {
         if (childOf.has(sessionId)) continue
@@ -476,11 +493,13 @@ export function createLocalIdentityAccessPolicy(
         if (isOccupant(actor, room)) {
           readIds.add(sessionId)
           writeIds.add(sessionId)
+          if (room.hasActivity !== false) workspaceVisibleSessionIds.add(sessionId)
           const created = isCreator(actor, room)
           if (created) creatorIds.add(sessionId)
           for (const child of ownedChildren(actor, room)) {
             readIds.add(child)
             writeIds.add(child)
+            workspaceVisibleSessionIds.add(child)
             // The human who opened a branch owns that Session: they receive
             // every session-scoped action on it, exactly like a room creator
             // on their room. Legacy children without a recorded owner stay
@@ -509,6 +528,7 @@ export function createLocalIdentityAccessPolicy(
         if (room === undefined) continue
         for (const child of ownedChildren(actor, room)) {
           readIds.add(child)
+          workspaceVisibleSessionIds.add(child)
           if (!writeIds.has(child)) {
             writeIds.add(child)
             expandQueue.push(child)
@@ -519,7 +539,32 @@ export function createLocalIdentityAccessPolicy(
       if (account.admin) {
         for (const sessionId of listed) readIds.add(sessionId)
       }
+      const workspaceActions = account.seedAdmin || account.capabilities?.includes('workspace') === true
+        ? FULL_WORKSPACE_ACTIONS
+        : account.admin
+          ? WORKSPACE_ACTIONS
+          : SIGNED_WORKSPACE_ACTIONS
+      const listedWorkspaces = facts.listedWorkspaces?.() ?? []
+      const workspaceOfSession = new Map<string, WorkspaceId>()
+      const visibleWorkspaceIds = new Set<WorkspaceId>()
+      for (const workspace of listedWorkspaces) {
+        for (const sessionId of workspace.sessionIds) {
+          workspaceOfSession.set(sessionId, workspace.id)
+        }
+        const visible = account.admin
+          || workspace.ownerIds?.includes(account.id) === true
+          || workspace.sessionIds.some(sessionId => workspaceVisibleSessionIds.has(sessionId))
+        if (!visible) continue
+        visibleWorkspaceIds.add(workspace.id)
+        bindings.push(workspaceBinding(workspace.id, workspaceActions))
+      }
+      const canEmitSession = (id: string, requireVisibleWorkspace: boolean): boolean => {
+        if (account.admin || !requireVisibleWorkspace) return true
+        const workspaceId = workspaceOfSession.get(id)
+        return workspaceId === undefined || visibleWorkspaceIds.has(workspaceId)
+      }
       for (const id of readIds) {
+        if (!canEmitSession(id, !workspaceVisibleSessionIds.has(id))) continue
         bindings.push(sessionBinding(
           SessionId(id),
           writeIds.has(id) ? 'occupant' : 'read',
@@ -527,15 +572,8 @@ export function createLocalIdentityAccessPolicy(
         ))
       }
       for (const id of claimIds) {
+        if (!canEmitSession(id, true)) continue
         bindings.push(sessionBinding(SessionId(id), 'claim', occupantSessionActions(account, false)))
-      }
-      const workspaceActions = account.seedAdmin || account.capabilities?.includes('workspace') === true
-        ? FULL_WORKSPACE_ACTIONS
-        : account.admin
-          ? WORKSPACE_ACTIONS
-          : SIGNED_WORKSPACE_ACTIONS
-      for (const workspaceId of facts.listedWorkspaces?.() ?? []) {
-        bindings.push(workspaceBinding(workspaceId, workspaceActions))
       }
       return bindings
     },

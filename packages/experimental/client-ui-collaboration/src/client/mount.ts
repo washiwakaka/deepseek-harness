@@ -24,8 +24,9 @@ import { RoomThinkingStatus, type RoomThinkingStatusInjected } from './RoomThink
 import { RoomThinkingView, type RoomThinkingInjected } from './RoomThinkingView.tsx'
 import { collaborationMessageDefinition } from './message-definition.ts'
 import { collaborationThinkingDefinition } from './thinking-definition.ts'
-import { collaborationMentionSource, roomMentionIds } from './mention-source.ts'
+import { collaborationMentionSource, roomMentionIds, type MentionSessionContext } from './mention-source.ts'
 import { isOwnedBranch } from './visibility.ts'
+import { decideRoomSendRoute, hasCustomTargetWorkspace, roomAccessOf } from './send-routing.ts'
 import {
   branchInfoOf,
   leaveRoom,
@@ -68,6 +69,83 @@ function rememberMentionedBranches(
   for (const id of ids) actors.addBranch(id)
 }
 
+interface ModelSelectionValue {
+  readonly provider: string
+  readonly model: string
+}
+
+interface ModelSelectionSnapshot {
+  readonly next?: ModelSelectionValue
+  readonly lastUsed?: ModelSelectionValue
+}
+
+interface ModelDirectorySnapshot {
+  readonly current: ModelSelectionValue | null
+  readonly routable: boolean | null
+  readonly status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
+}
+
+interface ModelDirectoryHandle {
+  readonly store: { getSnapshot(): ModelDirectorySnapshot }
+  load(): Promise<ModelDirectorySnapshot>
+  select(selection: ModelSelectionValue): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: Error }>
+}
+
+interface ModelDirectoriesService {
+  directoryFor(sessionId: SessionId): ModelDirectoryHandle
+}
+
+interface ResolvedMainModel {
+  readonly known: boolean
+  readonly modelId: string | undefined
+}
+
+function modelIdFromDirectory(state: ModelDirectorySnapshot): ResolvedMainModel {
+  if (state.current !== null && state.routable !== false) {
+    return { known: true, modelId: `${state.current.provider}/${state.current.model}` }
+  }
+  if (state.status === 'ready') return { known: true, modelId: undefined }
+  return { known: false, modelId: undefined }
+}
+
+function sessionDirectoryFor(ctx: ClientContext, sessionId: SessionId): ModelDirectoryHandle | undefined {
+  if (
+    typeof ctx.sessions.scope !== 'function'
+    || typeof ctx.sessions.binding !== 'function'
+    || ctx.sessions.scope(sessionId) === undefined
+    || ctx.sessions.binding(sessionId) === undefined
+  ) {
+    return undefined
+  }
+  const directories = ctx.get('modelDirectories') as ModelDirectoriesService | undefined
+  return directories?.directoryFor(sessionId)
+}
+
+function readProjectedMainModel(ctx: ClientContext, sessionId: SessionId): ResolvedMainModel {
+  const binding = typeof ctx.sessions.binding === 'function' ? ctx.sessions.binding(sessionId) : undefined
+  const projected = binding?.session.projections.faceOf('modelSelection').getSnapshot() as
+    | ModelSelectionSnapshot
+    | undefined
+  const selection = projected?.next ?? projected?.lastUsed
+  return selection === undefined
+    ? { known: false, modelId: undefined }
+    : { known: true, modelId: `${selection.provider}/${selection.model}` }
+}
+
+function readSessionMainModel(ctx: ClientContext, sessionId: SessionId): ResolvedMainModel {
+  const directory = sessionDirectoryFor(ctx, sessionId)
+  if (directory !== undefined) return modelIdFromDirectory(directory.store.getSnapshot())
+  return readProjectedMainModel(ctx, sessionId)
+}
+
+async function resolveDirectoryMainModel(directory: ModelDirectoryHandle): Promise<ResolvedMainModel> {
+  const initial = directory.store.getSnapshot()
+  const state = initial.status === 'idle' || initial.status === 'loading'
+    ? await directory.load()
+    : initial
+  return modelIdFromDirectory(state)
+}
+
 function registerCollaborationUi(ctx: ClientContext): void {
   ctx.effect(
     () => ctx.uiConversation.events.register(collaborationMessageDefinition),
@@ -80,17 +158,46 @@ function registerCollaborationUi(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'client-ui-collaboration: dictionaries')
   const actors = new ActorRosterStore()
   const t = ctx.locale.bind(NS)
-  // In a collaboration room, Enter / the primary Send button routes through
-  // collaboration/postMessage: plain text and @human post to the room without
-  // waking a model, while @model posts to the room and compiles room context
-  // into each mentioned model's branch. The ordinary room-Agent prompt path is
-  // hidden behind this intercept; inside a mention branch, plain drafts still
-  // prompt the branch Agent directly and @model chips open sub-branches.
+  const workspacesObservable = (): HostObservable<CollaborationWorkspaceSnapshot> =>
+    ctx.get('workspaces')?.list ?? EMPTY_WORKSPACES_OBSERVABLE
+  const mentionContextForSession = (sessionId: SessionId): MentionSessionContext | undefined => {
+    const snapshot = actors.getSnapshot()
+    const humanId = snapshot.selectedHumanId
+    if (humanId === undefined) return undefined
+    const sessions = ctx.sessions.list.getSnapshot()
+    const row = sessions.byId[sessionId]
+    if (row?.origin === 'subagent') return undefined
+    const onBranch = row?.parentId !== undefined
+      || snapshot.branchIds.includes(sessionId)
+      || isOwnedBranch(humanId, sessions, sessionId)
+    if (onBranch) return { canDirectReply: false, mainModelId: undefined }
+    const role = roomAccessOf(sessions, sessionId, humanId)
+    const customWorkspace = hasCustomTargetWorkspace(
+      workspacesObservable().getSnapshot(),
+      sessionId,
+      snapshot.selectedWorkspaceId,
+    )
+    if (!role.isCreator || customWorkspace) return { canDirectReply: false, mainModelId: undefined }
+    const mainModel = readSessionMainModel(ctx, sessionId)
+    if (!mainModel.known) return undefined
+    return { canDirectReply: true, mainModelId: mainModel.modelId }
+  }
+  // Route composer Send according to role and room occupancy:
+  // - Inside a mention branch, plain drafts prompt the branch Agent directly
+  //   while `@model` chips open sub-branches (`@human` is rejected).
+  // - In a root room, the creator prompts the main Agent directly when alone
+  //   without `@` mentions, or when mentioning only the room's active main
+  //   model in the room's own Workspace (selecting it first when the room has
+  //   no routable model yet). Plain chat in a multi-human room, `@human`
+  //   invites, `@otherModel` / multi-model mentions, cross-workspace targets,
+  //   and every submission from invited members route through
+  //   `collaboration/postMessage` (branching on `@model`).
   ctx.effect(() => ctx.on('conversation/before-send', async (request) => {
+    const sessionId = request.sessionId as SessionId
     const snapshot = actors.getSnapshot()
     const humanId = snapshot.selectedHumanId
     const sessions = ctx.sessions.list.getSnapshot()
-    const sessionRow = sessions.byId[request.sessionId as SessionId]
+    const sessionRow = sessions.byId[sessionId]
     if (sessionRow?.origin === 'subagent') return undefined
     const mentions = humanId === undefined
       ? []
@@ -99,9 +206,10 @@ function registerCollaborationUi(ctx: ClientContext): void {
         ...snapshot.mentionModels.map(model => model.id),
       ])
     const modelMentions = mentions.filter(id => snapshot.mentionModels.some(model => model.id === id))
+    const humanMentions = mentions.filter(id => !modelMentions.includes(id))
     const onBranch = snapshot.branchIds.includes(request.sessionId)
       || isOwnedBranch(humanId, sessions, request.sessionId)
-      || (await branchInfoOf(ctx.remote.collaboration, request.sessionId as SessionId)) !== undefined
+      || (await branchInfoOf(ctx.remote.collaboration, sessionId)) !== undefined
     if (onBranch) {
       if (mentions.length === 0) return undefined
       // Human mentions stay a room-level gesture: refuse the Send with an
@@ -119,7 +227,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
       try {
         const posted = await postBranchDraft(
           ctx.remote.collaboration,
-          request.sessionId as SessionId,
+          sessionId,
           text,
           humanId,
           modelMentions,
@@ -138,16 +246,49 @@ function registerCollaborationUi(ctx: ClientContext): void {
     if (humanId === undefined) {
       return { kind: 'error' as const, text: t('send.noHuman') }
     }
+    const text = request.draft.trim()
+    if (text === '' && request.attachmentCount === 0) return undefined
+    const role = roomAccessOf(sessions, request.sessionId, humanId)
+    const customWorkspace = hasCustomTargetWorkspace(
+      workspacesObservable().getSnapshot(),
+      request.sessionId,
+      snapshot.selectedWorkspaceId,
+    )
+    const checkMainModel = modelMentions.length === 1 && role.isCreator && humanMentions.length === 0 && !customWorkspace
+    const directory = checkMainModel ? sessionDirectoryFor(ctx, sessionId) : undefined
+    const mainModel = checkMainModel
+      ? (directory !== undefined
+        ? await resolveDirectoryMainModel(directory)
+        : readProjectedMainModel(ctx, sessionId))
+      : { known: false, modelId: undefined }
+    const route = decideRoomSendRoute({
+      isCreator: role.isCreator,
+      isMultiHuman: role.isMultiHuman,
+      humanMentions,
+      modelMentions,
+      activeMainModelId: mainModel.modelId,
+      activeMainModelKnown: mainModel.known,
+      hasCustomWorkspace: customWorkspace,
+    })
+    if (route.kind === 'direct') return undefined
+    if (directory !== undefined && route.kind === 'select-and-direct') {
+      const selected = await directory.select({
+        provider: route.provider,
+        model: route.model,
+      })
+      if (!selected.ok) {
+        return { kind: 'error' as const, text: postErrorText(selected.error, t('send.failed'), t('send.noHuman')) }
+      }
+      return undefined
+    }
     if (request.attachmentCount > 0) {
       return { kind: 'error' as const, text: t('send.attachmentsNotSupported') }
     }
-    const text = request.draft.trim()
-    if (text === '') return undefined
     if (modelMentions.length > 0) actors.setThinking(true)
     try {
       const posted = await postRoomDraft(
         ctx.remote.collaboration,
-        request.sessionId as SessionId,
+        sessionId,
         text,
         humanId,
         mentions.length > 0 ? mentions : undefined,
@@ -164,7 +305,7 @@ function registerCollaborationUi(ctx: ClientContext): void {
     }
   }), 'client-ui-collaboration: before-send room mentions')
   ctx.effect(
-    () => ctx.inputTriggers.registerSource(collaborationMentionSource(actors, t)),
+    () => ctx.inputTriggers.registerSource(collaborationMentionSource(actors, t, mentionContextForSession)),
     'client-ui-collaboration: @ models',
   )
   ctx.effect(() => {
@@ -306,8 +447,6 @@ function registerCollaborationUi(ctx: ClientContext): void {
       unsubList()
     }
   }, 'client-ui-collaboration: listActors')
-  const workspacesObservable = (): HostObservable<CollaborationWorkspaceSnapshot> =>
-    ctx.get('workspaces')?.list ?? EMPTY_WORKSPACES_OBSERVABLE
   const auth = (): RoomBadgeInjected => ({
     selectHuman: (id) => { actors.selectHuman(id) },
     leave: async (targetSessionId) => {

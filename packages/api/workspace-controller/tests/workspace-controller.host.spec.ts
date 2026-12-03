@@ -602,6 +602,30 @@ describe('first-use Remote', () => {
     expect(await controller.initializeDefault(signal)).toEqual(result)
   })
 
+  it('emits api-workspace/created with the calling Peer id on create and initializeDefault', async () => {
+    const { ctx, root } = await harness()
+    const events: { readonly workspaceId: string; readonly peerId?: string }[] = []
+    ctx.on('api-workspace/created', (created) => { events.push(created) })
+    const peerCtx = ctx.extend({
+      invocation: {
+        peer: { id: 'peer-ws' as never, principal: { kind: 'owner' } },
+      } as never,
+    })
+    const created = await peerCtx.workspaceController.create({ path: stageDir(root, 'peer-owned') })
+    expect(events).toEqual([{ workspaceId: created.workspace.workspaceId, peerId: 'peer-ws' }])
+
+    const second = await harness()
+    const defaultEvents: { readonly workspaceId: string; readonly peerId?: string }[] = []
+    second.ctx.on('api-workspace/created', (event) => { defaultEvents.push(event) })
+    const defaultPeerCtx = second.ctx.extend({
+      invocation: {
+        peer: { id: 'peer-default' as never, principal: { kind: 'owner' } },
+      } as never,
+    })
+    const initialized = await defaultPeerCtx.workspaceController.initializeDefault(new AbortController().signal)
+    expect(defaultEvents).toEqual([{ workspaceId: initialized!.workspace.workspaceId, peerId: 'peer-default' }])
+  })
+
   it('skips ineligible first use and propagates preparation failures', async () => {
     const { controller, ctx, root } = await harness()
     await ctx.workspaceRegistry.create(root)

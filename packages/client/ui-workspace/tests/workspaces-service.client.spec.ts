@@ -357,6 +357,45 @@ describe('UiWorkspaceService', () => {
     expect(b.notify).not.toHaveBeenCalled()
   })
 
+  it('skips startup default Workspace initialization when remoteAccess denies workspace/initializeDefault', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    const locale = new LocaleRuntime(ctx)
+    locale.setLocale('en')
+    ctx.effect(() => locale.register('workspace', { en, zh }))
+    ctx.provide('locale', locale)
+    const layout = new LayoutController({
+      selectPanel: vi.fn(), retainMainPanels: vi.fn(),
+      setSidebar: vi.fn(), toggleSidebar: vi.fn(), setViewportWidth: vi.fn(),
+      setRightbar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn(),
+    }, () => true, createSnapshotStore({ activePanelId: null }))
+    ctx.provide('layout', layout)
+    ctx.effect(() => () => { layout.dispose() })
+    ctx.provide('remoteAccess', {
+      source: () => createSnapshotStore(false),
+      whenAccess: () => () => {},
+      whenResourceAccess: () => () => {},
+    })
+    const directoryPicker = new FakeDirectoryPicker()
+    const workspaces = new FakeWorkspaces(workspaceState())
+    const sessions = new FakeSessions(sessionState())
+    const view = createWorkspaceViewStore().create()
+    const notify = vi.fn<(toast: RowToast) => void>()
+    ctx.provide('uiSession', { sessionStatus: new MutableSource<SessionStatusSnapshot>(new Map()) } as never)
+    new UiWorkspaceService(
+      ctx,
+      directoryPicker.remote,
+      workspaces,
+      sessions,
+      view.actions,
+      notify,
+      createSnapshotStore<number | undefined>(10),
+    )
+    await setImmediate()
+    expect(workspaces.initializeDefault).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  })
+
   it('requires explicit selection when the startup Session list contains history', async () => {
     const b = bench({ workspaces: workspaceState(), sessions: sessionState([summary('history')]) })
     await setImmediate()

@@ -195,6 +195,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private mainReference: SessionReference | undefined
   private readonly recentViews: RecentSessionViews
   private restorationNavigation: AbortSignal | undefined
+  private canInitializeDefault = true
   /** Sidebar admission; plugins replace `visible` without mutating the Session catalog. */
   readonly sessionAdmit = createSnapshotStore<{
     visible: (id: SessionId, list: SessionListState) => boolean
@@ -222,9 +223,20 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     super(ctx, 'uiWorkspace')
     this.recentViews = new RecentSessionViews(sessions, workspaces, ctx.uiSession.sessionStatus, recentViewLimit)
     ctx.effect(() => {
+      const access = ctx.get('remoteAccess')
+      const stopInitializeAccess = access === undefined
+        ? undefined
+        : (() => {
+          this.canInitializeDefault = false
+          return access.whenAccess('workspace/initializeDefault', () => {
+            this.canInitializeDefault = true
+            return () => { this.canInitializeDefault = false }
+          })
+        })()
       const stop = this.watchNavigation()
       const stopRecentViews = this.recentViews.start()
       return () => {
+        stopInitializeAccess?.()
         stop()
         this.lifetime.abort()
         const reference = this.mainReference
@@ -544,7 +556,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       sessionId = await this.restoreBlank(workspace.workspaceId, summary.id)
     }
     let target = workspace?.workspaceId ?? recentWorkspace(workspaces.items, sessions.byId)
-    if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0) {
+    if (target === undefined && workspaces.items.length === 0 && sessions.ids.length === 0 && this.canInitializeDefault) {
       const prepared = await this.initializeDefaultWorkspace(navigation)
       if (navigation.aborted) return
       target = prepared?.workspaceId

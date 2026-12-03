@@ -102,6 +102,17 @@ declare module '@deepseek-ai/cordis' {
       readonly agent: Agent
       readonly peerId?: string
     }): Promise<void> | void
+    /**
+     * `workspace/create` or `workspace/initializeDefault` resolved or created
+     * a Workspace. Access policies may stamp the calling Peer when `peerId` is
+     * present.
+     * @mode emit
+     * @param created - the Workspace id and the calling Remote Peer id, when any.
+     */
+    'api-workspace/created'(created: {
+      readonly workspaceId: WorkspaceId
+      readonly peerId?: string
+    }): void
   }
 }
 
@@ -233,6 +244,7 @@ export class CollaborationService extends Service {
   private journal!: CollaborationJournal
   private readonly childHandles = new Map<string, AgentHandle>()
   private readonly occupancyCache = new Map<string, RoomOccupancy>()
+  private readonly workspaceOwners = new Map<string, Set<string>>()
   private occupancyPrune: Promise<void> | undefined
   private lastOccupancyPrune = 0
 
@@ -261,16 +273,37 @@ export class CollaborationService extends Service {
     this.ctx.on('api-session/conversation-created', async ({ agent, peerId }) => {
       await this.claimCreatedRoot(agent.session, 'startup', peerId)
     })
+    this.ctx.on('api-workspace/created', ({ workspaceId, peerId }) => {
+      if (peerId === undefined) return
+      const account = this.ctx.get('identity')?.accountForBrowserSession(peerId)
+      if (account === undefined) return
+      let owners = this.workspaceOwners.get(workspaceId)
+      if (owners === undefined) {
+        owners = new Set()
+        this.workspaceOwners.set(workspaceId, owners)
+      }
+      if (!owners.has(account.id)) {
+        owners.add(account.id)
+        this.refreshAccess()
+      }
+    })
     this.ctx.on('session/created', () => {
       this.refreshAccess()
     })
     this.ctx.on('domain/changed', (change) => {
       if (change.domain !== 'workspace') return
+      if (change.table === 'workspaces' && change.operation === 'deleted') {
+        this.workspaceOwners.delete(change.key)
+      }
       this.refreshAccess()
     })
     this.ctx.on('agent/pre-step', async ({ agent }, next) => {
       const decision = await next()
       if (decision.kind === 'reject') return decision
+      if (this.occupancyCache.get(agent.session.id)?.hasActivity === false) {
+        this.rememberOccupancy(agent.session, true)
+        this.refreshAccess()
+      }
       const roomContext = this.roomContextMessage(agent.session)
       if (roomContext === undefined) return decision
       return {
@@ -310,7 +343,14 @@ export class CollaborationService extends Service {
           }
           return actions
         },
-        listedWorkspaces: () => (this.ctx.get('workspaceRegistry')?.list() ?? []).map(workspace => workspace.id),
+        listedWorkspaces: () => (this.ctx.get('workspaceRegistry')?.list() ?? []).map((workspace) => {
+          const owners = this.workspaceOwners.get(workspace.id)
+          return {
+            id: workspace.id,
+            sessionIds: workspace.sessionIds,
+            ...(owners === undefined ? {} : { ownerIds: [...owners] }),
+          }
+        }),
       }))
     })
     const resolvePluginCaller = (invocation: RemoteInvocation | undefined): PluginCallerIdentity | undefined => {
@@ -388,6 +428,7 @@ export class CollaborationService extends Service {
     const failedActorIds: ActorId[] = []
     await this.journal.transact(session.id, async () => {
       this.assertCanAccess(session, author)
+      const wasActive = this.occupancyCache.get(session.id)?.hasActivity === true
       await this.admitHumans(session, [
         author,
         ...resolved.humans.filter(human => human.id !== author.id),
@@ -407,6 +448,8 @@ export class CollaborationService extends Service {
           ],
         },
       })
+      this.rememberOccupancy(session)
+      if (!wasActive) this.refreshAccess()
       this.nameAsRoom(session)
       if (resolved.ais.length === 0) return
       const state = this.journal.state(session)
@@ -1140,9 +1183,9 @@ export class CollaborationService extends Service {
     return this.occupancyCache.get(sessionId)
   }
 
-  private rememberOccupancy(session: Session): void {
+  private rememberOccupancy(session: Session, hasUserMessage = false): void {
     try {
-      this.rememberOccupancyState(session.id, this.journal.state(session), session.header)
+      this.rememberOccupancyState(session.id, this.journal.state(session), session.header, hasUserMessage)
     } catch (projectionError) {
       void projectionError
     }
@@ -1154,16 +1197,23 @@ export class CollaborationService extends Service {
     readonly childOwners: Readonly<Record<string, string>>
     readonly messages?: readonly unknown[]
     readonly everOccupied?: boolean
-  }, header: { readonly parentSession?: SessionId; readonly isSeeded?: boolean }): void {
+  }, header: { readonly parentSession?: SessionId; readonly isSeeded?: boolean }, hasUserMessage = false): void {
     const everOccupied = room.everOccupied === true
       || room.occupants.length > 0
       || (room.messages?.length ?? 0) > 0
+    const previous = this.occupancyCache.get(sessionId)
+    const hasActivity = hasUserMessage
+      || previous?.hasActivity === true
+      || (room.messages?.length ?? 0) > 0
+      || Object.keys(room.children).length > 0
+      || room.occupants.length > 1
     this.occupancyCache.set(sessionId, {
       occupants: [...room.occupants],
       children: { ...room.children },
       childOwners: { ...room.childOwners },
       root: header.parentSession === undefined && header.isSeeded !== true,
       ...(everOccupied ? { everOccupied: true } : {}),
+      hasActivity,
     })
   }
 
@@ -1211,11 +1261,13 @@ export class CollaborationService extends Service {
         try {
           const { events } = await handle.read()
           let state = collaborationProjectionDefinition.init(snapshot.header, handle.inheritedEventCount)
+          let hasUserMessage = false
           for (const event of events) {
+            if (event.type === 'user/message') hasUserMessage = true
             state = collaborationProjectionDefinition.apply(state, event)
           }
           if (state.failure !== undefined) continue
-          this.rememberOccupancyState(snapshot.header.id, state, snapshot.header)
+          this.rememberOccupancyState(snapshot.header.id, state, snapshot.header, hasUserMessage)
         } finally {
           await handle.close()
         }
@@ -1442,7 +1494,8 @@ export class CollaborationService extends Service {
       ?? (activeParentCwd === undefined
         ? undefined
         : this.ctx.get('workspaceRegistry')?.list().find(item => item.path === activeParentCwd))
-    await this.presentBranch(session, handle.agent.session, recipient, author.name, attachedTarget)
+    this.nameBranch(session, handle.agent.session, recipient, author.name)
+    await this.ctx.sessions.flush(handle.agent.session)
     await this.journal.appendAndFlush(session, {
       type: 'collaboration/branch-opened',
       data: {
@@ -1454,8 +1507,12 @@ export class CollaborationService extends Service {
         ...keyWorkspaceId === undefined ? {} : { workspaceId: keyWorkspaceId },
       },
     })
+    // Publish the branch occupancy and access grant before attaching the child
+    // to its Workspace so `workspace/follow` admits the new member on the first
+    // upsert instead of stranding it in the client's ungrouped bucket.
     this.rememberOccupancy(session)
     this.refreshAccess()
+    await this.attachBranch(session, handle.agent.session, attachedTarget)
     return handle.agent
   }
 

@@ -99,11 +99,13 @@ export class ClientAccessState {
   /**
    * Replace the snapshot from one generation's opening frame.
    * @param frame - owner or non-owner baseline.
+   * @returns non-global resource kinds whose grants changed compared to the previous granted snapshot.
    */
-  replace(frame: Baseline): void {
+  replace(frame: Baseline): readonly string[] {
+    const previous = this.snapshot
     if (frame.owner) {
       this.publish(OWNER_SNAPSHOT)
-      return
+      return []
     }
     let global: ReadonlySet<string> = new Set()
     const resources = new Map<string, Map<string, ReadonlySet<string>>>()
@@ -120,23 +122,26 @@ export class ClientAccessState {
       }
       grants.set(resource.id, new Set(actions))
     }
+    const changed = previous.kind === 'granted' ? diffResourceKinds(previous.resources, resources) : []
     this.publish({ kind: 'granted', global, resources })
+    return changed
   }
 
   /**
    * Apply one increment of the current generation.
    * @param frame - `upsert` or `remove`.
+   * @returns changed non-global resource kind, if any.
    */
-  update(frame: Exclude<RemoteAccessFrame, { type: 'baseline' }>): void {
+  update(frame: Exclude<RemoteAccessFrame, { type: 'baseline' }>): readonly string[] {
     const current = this.snapshot
-    if (current.kind !== 'granted') return
+    if (current.kind !== 'granted') return []
     switch (frame.type) {
       case 'upsert':
         this.publish(withGrant(current, frame.grant))
-        return
+        return frame.grant.resource.kind === 'global' ? [] : [frame.grant.resource.kind]
       case 'remove':
         this.publish(withGrant(current, { resource: frame.resource, actions: [] }, true))
-        return
+        return frame.resource.kind === 'global' ? [] : [frame.resource.kind]
       /* v8 ignore next -- the generated Remote codec validates this closed union. */
       default:
         return assertNever(frame)
@@ -200,6 +205,31 @@ function withGrant(snapshot: GrantedSnapshot, grant: RemoteAccessGrant, remove =
   else grants.set(resource.id, new Set(grant.actions))
   resources.set(resource.kind, grants)
   return { ...snapshot, resources }
+}
+
+function diffResourceKinds(
+  previous: ReadonlyMap<string, KindGrants>,
+  next: ReadonlyMap<string, KindGrants>,
+): string[] {
+  const kinds = new Set<string>([...previous.keys(), ...next.keys()])
+  const changed: string[] = []
+  for (const kind of kinds) {
+    if (!sameKindGrants(previous.get(kind), next.get(kind))) changed.push(kind)
+  }
+  return changed
+}
+
+function sameKindGrants(left: KindGrants | undefined, right: KindGrants | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right
+  if (left.size !== right.size) return false
+  for (const [id, actions] of left) {
+    const other = right.get(id)
+    if (other === undefined || other.size !== actions.size) return false
+    for (const action of actions) {
+      if (!other.has(action)) return false
+    }
+  }
+  return true
 }
 
 /* v8 ignore next 3 -- closed-union backstop. */

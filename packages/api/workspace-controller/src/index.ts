@@ -49,6 +49,20 @@ declare module '@deepseek-ai/cordis' {
     /** Host Workspace business API and Remote namespace owner. */
     workspaceController: WorkspaceController
   }
+
+  interface Events {
+    /**
+     * `workspace/create` or `workspace/initializeDefault` resolved or created
+     * a Workspace. Access policies may stamp the calling Peer when `peerId` is
+     * present.
+     * @mode emit
+     * @param created - the Workspace id and the calling Remote Peer id, when any.
+     */
+    'api-workspace/created'(created: {
+      readonly workspaceId: WorkspaceId
+      readonly peerId?: string
+    }): void
+  }
 }
 
 /** Host service backing the generated `ctx.remote.workspace` namespace. */
@@ -88,8 +102,14 @@ export class WorkspaceController extends TypertRemoteService {
    * @returns the Workspace and whether this call created it.
    */
   @Remote('create')
-  create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
-    return this.commands.create(request)
+  async create(request: WorkspaceCreateRequest): Promise<WorkspaceCreateValue> {
+    const peerId = this.ctx.invocation?.peer.id
+    const result = await this.commands.create(request)
+    this.ctx.emit('api-workspace/created', {
+      workspaceId: result.workspace.workspaceId,
+      ...peerId === undefined ? {} : { peerId },
+    })
+    return result
   }
 
   /**
@@ -102,13 +122,19 @@ export class WorkspaceController extends TypertRemoteService {
    */
   @Remote('initializeDefault')
   async initializeDefault(signal: AbortSignal): Promise<WorkspaceValue | undefined> {
+    const peerId = this.ctx.invocation?.peer.id
     const workspace = await this.ctx.workspaceRegistry.initializeDefault(async () => {
       const timeout = AbortSignal.timeout(this.config.documentsLookupTimeoutMs)
       return await defaultWorkspaceDirectory(
         this.config.documentsDirectory, AbortSignal.any([signal, timeout]),
       )
     })
-    return workspace === undefined ? undefined : { workspace: workspaceView(workspace) }
+    if (workspace === undefined) return undefined
+    this.ctx.emit('api-workspace/created', {
+      workspaceId: workspace.id,
+      ...peerId === undefined ? {} : { peerId },
+    })
+    return { workspace: workspaceView(workspace) }
   }
 
   /**
