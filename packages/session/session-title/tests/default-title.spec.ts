@@ -4,8 +4,11 @@
 // replaceDefault upgrades it only while it is still the standing title.
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import { createLiveSession, createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionTitleService, {
@@ -24,8 +27,15 @@ async function settle(): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
+async function memoryFixtureContext(): Promise<Context> {
+  const fixtureCtx = new Context()
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
+}
+
 async function mountTitle(): Promise<Context> {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
@@ -33,21 +43,21 @@ async function mountTitle(): Promise<Context> {
   return ctx
 }
 
-function appendHumanPrompt(session: ReturnType<Context['sessions']['create']>, text: string) {
+function appendHumanPrompt(session: Session, text: string) {
   return session.append('user/message', createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: 'user' },
   }), { surfaceOp: 'append' })
 }
 
-function titleEventCount(session: ReturnType<Context['sessions']['create']>): number {
+function titleEventCount(session: Session): number {
   return session.snapshotEvents().filter(event => event.type === 'session/title').length
 }
 
 describe('SessionTitleService default titles', () => {
   it('writes a default-source title with no source messages on initialize', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-initialize'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-initialize') })
 
     const accepted = ctx.sessionTitle.initialize(session, '  Alice   session  ')
     expect(accepted).toMatchObject({
@@ -62,7 +72,7 @@ describe('SessionTitleService default titles', () => {
 
   it('initialize never overrides a standing title of any source', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-no-override'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-no-override') })
     ctx.sessionTitle.rename(session, 'Hand named')
     const standing = ctx.sessionTitle.initialize(session, 'System name')
     expect(standing?.title).toBe('Hand named')
@@ -71,16 +81,17 @@ describe('SessionTitleService default titles', () => {
 
   it('initialize rejects empty titles and dead sessions', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-reject'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-reject') })
     expect(() => ctx.sessionTitle.initialize(session, '  \t  ')).toThrow(/visible characters/)
-    expect(() => ctx.sessionTitle.initialize(Session.create(SessionId('detached')), 'name'))
+    const detached = await createUnpublishedSession(await memoryFixtureContext(), { id: SessionId('detached') })
+    expect(() => ctx.sessionTitle.initialize(detached, 'name'))
       .toThrow(/not live in this store/)
     expect(titleEventCount(session)).toBe(0)
   })
 
   it('replaceDefault upgrades a standing default and no-ops on identical text', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-upgrade'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-upgrade') })
     ctx.sessionTitle.initialize(session, 'Alice session')
 
     const upgraded = ctx.sessionTitle.replaceDefault(session, 'Alice room')
@@ -94,7 +105,7 @@ describe('SessionTitleService default titles', () => {
 
   it('replaceDefault leaves fallback, provider, and user titles untouched', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-untouched'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-untouched') })
     // No standing title: nothing is written.
     expect(ctx.sessionTitle.replaceDefault(session, 'Alice room')).toBeUndefined()
     expect(titleEventCount(session)).toBe(0)
@@ -107,7 +118,7 @@ describe('SessionTitleService default titles', () => {
 
   it('replaceDefault rejects an empty replacement while a default stands', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-replace-reject'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-replace-reject') })
     ctx.sessionTitle.initialize(session, 'Alice session')
     expect(() => ctx.sessionTitle.replaceDefault(session, ' \t ')).toThrow(/visible characters/)
     expect(ctx.sessionTitle.get(session)?.title).toBe('Alice session')
@@ -125,7 +136,7 @@ describe('SessionTitleService default titles', () => {
       automatic: 'first-prompt',
       generate,
     })
-    const session = ctx.sessions.create(SessionId('default-first-prompt'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-first-prompt') })
     ctx.sessionTitle.initialize(session, 'Alice session')
 
     appendHumanPrompt(session, 'First real prompt')
@@ -145,7 +156,7 @@ describe('SessionTitleService default titles', () => {
 
   it('the deterministic fallback does not overwrite a default title', async () => {
     const ctx = await mountTitle()
-    const session = ctx.sessions.create(SessionId('default-no-fallback'))
+    const session = await createLiveSession(ctx, { id: SessionId('default-no-fallback') })
     ctx.sessionTitle.initialize(session, 'Alice session')
 
     appendHumanPrompt(session, 'First real prompt')

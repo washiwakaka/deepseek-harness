@@ -73,6 +73,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:*",
     "@deepseek-ai/dsh-experimental-collaboration": "workspace:*",
     "@deepseek-ai/dsh-experimental-device-runner": "workspace:*",
     "@deepseek-ai/dsh-experimental-identity": "workspace:*",

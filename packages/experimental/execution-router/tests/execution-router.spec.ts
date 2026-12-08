@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionHeaderMeta } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
@@ -17,13 +19,15 @@ import { DeviceRunner, pairDeviceWithHub } from '@deepseek-ai/dsh-experimental-d
 import { currentExecutionRoute, remapPlaceholderPath, runWithExecutionRoute } from '../src/context.ts'
 import ExecutionRouterService from '../src/index.ts'
 
-function fakeSession(id: string, cwd?: string): Session {
-  return Session.create(SessionId(id), undefined, {
+async function fakeSession(id: string, cwd?: string, extra?: Partial<SessionHeaderMeta>): Promise<Session> {
+  const fixtureCtx = new Context()
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return createUnpublishedSession(fixtureCtx, {
     id: SessionId(id),
-    version: SESSION_FORMAT_VERSION,
-    createdAt: Date.now(),
-    isSeeded: false,
-    ...(cwd !== undefined ? { cwd } : {}),
+    meta: {
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...extra,
+    },
   })
 }
 
@@ -281,13 +285,13 @@ describe('ExecutionRouterService & routing providers', () => {
       ownerAccountId: 'acct-alice',
     })
 
-    const wsSession = fakeSession('s-ws', placeholderDir)
-    const cloudSession = fakeSession('s-cloud', '/cloud/pure')
-    const noCwdSession = fakeSession('s-nocwd')
+    const wsSession = await fakeSession('s-ws', placeholderDir)
+    const cloudSession = await fakeSession('s-cloud', '/cloud/pure')
+    const noCwdSession = await fakeSession('s-nocwd')
 
     // Provide workspaceRegistry + workingDirectory + identity + collaboration stubs.
     let currentAccount: { id: string } | undefined = { id: 'acct-alice' }
-    const roomSession = fakeSession('s-room', placeholderDir)
+    const roomSession = await fakeSession('s-room', placeholderDir)
     const workspaceItems = [
       { id: WorkspaceId('ws-alice'), path: placeholderDir, sessionIds: [wsSession.id, roomSession.id] },
       { id: WorkspaceId('ws-cloud'), path: '/cloud/pure', sessionIds: [cloudSession.id] },
@@ -303,7 +307,7 @@ describe('ExecutionRouterService & routing providers', () => {
     expect(resolvedByMembership.binding?.deviceId).toBe(DeviceId(reg.deviceId))
     expect(resolvedByMembership.placeholderRoots).toContain(placeholderDir)
 
-    const sessionByPathOnly = fakeSession('s-path-only', placeholderDir)
+    const sessionByPathOnly = await fakeSession('s-path-only', placeholderDir)
     expect(ctx.executionRouter.resolveSessionBinding(sessionByPathOnly).binding?.deviceId).toBe(DeviceId(reg.deviceId))
     expect(ctx.executionRouter.resolveSessionBinding(noCwdSession).binding).toBeUndefined()
 
@@ -687,7 +691,7 @@ describe('ExecutionRouterService & routing providers', () => {
 
     // With hideLocalToolsInCloudWorkspaces=false: cloud prompt is empty,
     // agent/created skips tool restriction, and system-prompt keeps working-directory:current.
-    const cloudSession = fakeSession('s-cloud-2', '/cloud/2')
+    const cloudSession = await fakeSession('s-cloud-2', '/cloud/2')
     expect(ctx.executionRouter.renderEnvironmentPrompt(cloudSession)).toBe('')
     ctx.systemPrompt.context({
       name: 'working-directory:current',
@@ -739,14 +743,14 @@ describe('ExecutionRouterService & routing providers', () => {
     })
     cleanups.push(async () => { await noCwdCtx.fiber.dispose() })
     // Binding with remoteRoot === sessionCwd and no workingDirectory override has placeholderRoots === undefined.
-    const noPlaceholderPrompt = await noCwdCtx.systemPrompt.assemble({ session: fakeSession('s-direct-root', ownerRoot) })
+    const noPlaceholderPrompt = await noCwdCtx.systemPrompt.assemble({ session: await fakeSession('s-direct-root', ownerRoot) })
     expect(noPlaceholderPrompt.contexts.find(c => c.name === 'working-directory:current')?.text).toBe(
       `Current working directory: ${JSON.stringify(ownerRoot)}.`,
     )
     const noCwdContexts: Array<{ name: string; text: () => string }> = []
     await noCwdCtx.serial('agent/created', {
       agent: {
-        session: fakeSession('s-no-cwd', undefined),
+        session: await fakeSession('s-no-cwd', undefined),
         ctx: {
           get: (key: string) => (key === 'systemPrompt'
             ? { getContextOrder: () => 50, context: (entry: { name: string; text: () => string }) => { noCwdContexts.push(entry) } }
@@ -772,8 +776,8 @@ describe('ExecutionRouterService & routing providers', () => {
     }
     ctx.provide('collaboration', fakeCollab as never)
 
-    const guestBranch = fakeSession('s-guest-branch', ownerRoot)
-    const ownerBranch = fakeSession('s-owner-branch', ownerRoot)
+    const guestBranch = await fakeSession('s-guest-branch', ownerRoot)
+    const ownerBranch = await fakeSession('s-owner-branch', ownerRoot)
 
     expect(ctx.executionRouter.resolveSessionBinding(guestBranch).binding).toBeUndefined()
     expect(ctx.executionRouter.resolveSessionBinding(ownerBranch).binding?.deviceId).toBe(DeviceId(reg.deviceId))
@@ -792,7 +796,7 @@ describe('ExecutionRouterService & routing providers', () => {
     await ctxDefault.plugin(DeviceHubService, { storeDir: hubDir })
     await ctxDefault.plugin(ExecutionRouterService)
     await ctxDefault.waterfall('tools/pre-execute', {
-      agent: { session: fakeSession('s-no-proj', ownerRoot) } as Agent,
+      agent: { session: await fakeSession('s-no-proj', ownerRoot) } as Agent,
       name: 'web_search',
       arguments: {},
       callId: 'c-np',
@@ -862,24 +866,14 @@ describe('ExecutionRouterService & routing providers', () => {
 
     // 1. Subagent ACL inheritance & fail-closed behavior:
     // Parent room has guest 'acct-bob' as latest speaker; child subagent inherits room ACL.
-    const roomSession = fakeSession('s-room-root', placeholderDir)
+    const roomSession = await fakeSession('s-room-root', placeholderDir)
     roomSession.append('collaboration/occupant', { actorId: 'acct-alice' } as never)
     roomSession.append('collaboration/message', { kind: 'human', actorId: 'acct-bob' } as never)
-    const childSubagentSession = Session.create(SessionId('s-sub-child'), undefined, {
-      id: SessionId('s-sub-child'),
-      version: SESSION_FORMAT_VERSION,
-      createdAt: Date.now(),
-      isSeeded: false,
-      cwd: canonicalRoot,
+    const childSubagentSession = await fakeSession('s-sub-child', canonicalRoot, {
       origin: 'subagent',
       parentSession: SessionId('s-room-root'),
     })
-    const grandChildWithMissingParent = Session.create(SessionId('s-sub-orphan'), undefined, {
-      id: SessionId('s-sub-orphan'),
-      version: SESSION_FORMAT_VERSION,
-      createdAt: Date.now(),
-      isSeeded: false,
-      cwd: canonicalRoot,
+    const grandChildWithMissingParent = await fakeSession('s-sub-orphan', canonicalRoot, {
       origin: 'subagent',
       parentSession: SessionId('s-not-in-memory'),
     })

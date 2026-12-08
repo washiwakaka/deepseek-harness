@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -265,7 +265,7 @@ describe('collaboration identity posts', () => {
       action: 'session/create',
       resources: [{ kind: 'workspace', id: 'ws-alpha' as never }],
     }).kind).toBe('allow')
-    const unseeded = ctx.sessions.create(SessionId('unseeded-blank'))
+    const unseeded = await createLiveSession(ctx, { id: SessionId('unseeded-blank') })
     expect(ctx.remoteAccess.decide({
       principal: alicePrincipal,
       action: 'collaboration/postMessage',

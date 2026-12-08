@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { mountAgentLoopTestDependencies, prepareStoredSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -217,7 +217,10 @@ describe('collaboration room lifecycle', () => {
   it('does not republish inherited replies from a fork of a branch', async () => {
     const { ctx, room } = await setup([textResponse('A reply')])
     const child = await mentionedChild(ctx, room)
-    const forked = ctx.sessions.fork(child.session, undefined, SessionId('forked-branch'))
+    const forkedData = await child.session.readonlyView().fork(SessionId('forked-branch'), {
+      at: SessionSeq(child.session.seq - 1),
+    })
+    const forked = prepareStoredSession(ctx, forkedData, { mode: 'create' })
     await expect(ctx.collaboration.publishFromChild(forked, ActorId('alice')))
       .rejects.toMatchObject({ code: 'COLLAB_INVALID_ARGUMENT' })
   })

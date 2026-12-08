@@ -36,7 +36,7 @@ Titles come from four sources, newest wins. A system `default` name may be writt
 All limits are required; the library supplies no defaults. Mount the service with the three bounds:
 
 ```yaml
-- name: '@deepseek-ai/dsh-session'
+- name: '@deepseek-ai/dsh-session-store'
 - name: '@deepseek-ai/dsh-session-title'
   config:
     fallbackMaxWords: 8
