@@ -8,6 +8,19 @@
 #   superadmin / Superadmin123  — seed super admin, cannot be demoted
 #   admin      / Admin12345    — admin
 
+# Replace base local execution providers with per-session cloud/device routing.
+- id: fs-sandbox
+  disabled: true
+
+- id: subprocess
+  disabled: true
+
+- id: sandbox
+  disabled: true
+
+- id: file-reference-local
+  disabled: true
+
 - insert:
     - id: identity
       name: '@deepseek-ai/dsh-experimental-identity'
@@ -48,3 +61,15 @@
 
     - id: ui-collaboration
       name: '@deepseek-ai/dsh-experimental-client-ui-collaboration'
+
+    - id: device-hub
+      name: '@deepseek-ai/dsh-experimental-device-hub'
+
+    - id: execution-router
+      name: '@deepseek-ai/dsh-experimental-execution-router'
+
+    - id: api-device
+      name: '@deepseek-ai/dsh-experimental-api-device'
+
+    - id: ui-device
+      name: '@deepseek-ai/dsh-experimental-client-ui-device'

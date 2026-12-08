@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Enrutador de ejecución",
+    "description": "Enruta archivos, subprocesos, sandbox y herramientas por sesión entre la nube y dispositivos locales."
+  }
+}

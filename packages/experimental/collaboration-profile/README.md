@@ -51,7 +51,7 @@ The layer mounts identity plus collaboration, with `actors: []`, seed `lines` Co
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The package's runtime content is [`cordis.patch.yml`](cordis.patch.yml). Applied after the Web base, the patch inserts identity Host/Remote/UI, the GitHub method plugin, then `@deepseek-ai/dsh-experimental-collaboration`, `@deepseek-ai/dsh-experimental-api-collaboration`, and `@deepseek-ai/dsh-experimental-client-ui-collaboration`. This package has no runtime service. Enter still uses the ordinary Session prompt; the Client UI package owns the extra Post to room control.
+The package's runtime content is [`cordis.patch.yml`](cordis.patch.yml). Applied after the Web base, the patch disables the base `fs-sandbox`, `subprocess`, and `sandbox` rows and inserts identity Host/Remote/UI, the GitHub method plugin, `@deepseek-ai/dsh-experimental-collaboration`, `@deepseek-ai/dsh-experimental-api-collaboration`, `@deepseek-ai/dsh-experimental-client-ui-collaboration`, `@deepseek-ai/dsh-experimental-device-hub`, `@deepseek-ai/dsh-experimental-execution-router`, `@deepseek-ai/dsh-experimental-api-device`, and `@deepseek-ai/dsh-experimental-client-ui-device`. This package has no runtime service. Enter still uses the ordinary Session prompt; the Client UI package owns the extra Post to room control.
 
 | File | Role |
 |---|---|

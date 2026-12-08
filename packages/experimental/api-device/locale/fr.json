@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "API distante d'appareils",
+    "description": "Expose la gestion des appareils appairés, les codes d'appairage et la création d'espaces de travail."
+  }
+}

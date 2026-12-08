@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Local devices",
+    "description": "Pair local developer devices over a reverse tunnel and create cloud or local-device workspaces."
+  }
+}

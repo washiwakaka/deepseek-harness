@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Device remote API",
+    "description": "Expose paired device management, one-time pairing codes, and dual-mode workspace creation over Typert."
+  }
+}

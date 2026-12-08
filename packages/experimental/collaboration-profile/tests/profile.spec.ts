@@ -34,5 +34,21 @@ describe('collaboration bundle', () => {
     expect(inserted.find(entry => entry.id === 'ui-collaboration')).toMatchObject({
       name: '@deepseek-ai/dsh-experimental-client-ui-collaboration',
     })
+    const patches = parsed as { id?: string; disabled?: boolean }[]
+    expect(patches.find(entry => entry.id === 'fs-sandbox')).toMatchObject({ disabled: true })
+    expect(patches.find(entry => entry.id === 'subprocess')).toMatchObject({ disabled: true })
+    expect(patches.find(entry => entry.id === 'sandbox')).toMatchObject({ disabled: true })
+    expect(inserted.find(entry => entry.id === 'device-hub')).toMatchObject({
+      name: '@deepseek-ai/dsh-experimental-device-hub',
+    })
+    expect(inserted.find(entry => entry.id === 'execution-router')).toMatchObject({
+      name: '@deepseek-ai/dsh-experimental-execution-router',
+    })
+    expect(inserted.find(entry => entry.id === 'api-device')).toMatchObject({
+      name: '@deepseek-ai/dsh-experimental-api-device',
+    })
+    expect(inserted.find(entry => entry.id === 'ui-device')).toMatchObject({
+      name: '@deepseek-ai/dsh-experimental-client-ui-device',
+    })
   })
 })

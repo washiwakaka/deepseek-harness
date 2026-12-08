@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Ausführungs-Router",
+    "description": "Leitet Dateisystem, Subprozesse, Sandbox und Werkzeuge pro Sitzung zwischen Cloud und gekoppelten Geräten weiter."
+  }
+}

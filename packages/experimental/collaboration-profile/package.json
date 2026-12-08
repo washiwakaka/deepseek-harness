@@ -39,10 +39,14 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-experimental-api-collaboration": "workspace:*",
+    "@deepseek-ai/dsh-experimental-api-device": "workspace:*",
     "@deepseek-ai/dsh-experimental-api-identity": "workspace:*",
     "@deepseek-ai/dsh-experimental-client-ui-collaboration": "workspace:*",
+    "@deepseek-ai/dsh-experimental-client-ui-device": "workspace:*",
     "@deepseek-ai/dsh-experimental-client-ui-identity": "workspace:*",
     "@deepseek-ai/dsh-experimental-collaboration": "workspace:*",
+    "@deepseek-ai/dsh-experimental-device-hub": "workspace:*",
+    "@deepseek-ai/dsh-experimental-execution-router": "workspace:*",
     "@deepseek-ai/dsh-experimental-identity": "workspace:*",
     "@deepseek-ai/dsh-experimental-identity-oauth-github": "workspace:*"
   },

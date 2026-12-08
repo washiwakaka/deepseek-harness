@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "API remota de dispositivos",
+    "description": "Expone la gestión de dispositivos vinculados, códigos de emparejamiento y creación de espacios de trabajo."
+  }
+}

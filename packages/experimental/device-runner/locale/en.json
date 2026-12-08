@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Device runner",
+    "description": "Connect a local developer machine outbound to a cloud hub with strict directory confinement."
+  }
+}

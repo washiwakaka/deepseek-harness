@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/execution-router/README.md
+/:
+  en: c55d43ae271e55c0
+  zh: 58534d8022fe1de3
+/deepseek-ai-dsh-experimental-execution-router:
+  en: 85075ea492a2c06f
+  zh: 12c9aa372de417b5
+/deepseek-ai-dsh-experimental-execution-router/summary:
+  en: a08e2e3f95de6a35
+  zh: 1a534edb50eff5b6
+/deepseek-ai-dsh-experimental-execution-router/table-of-contents:
+  en: b563e4ec4727d0de
+  zh: 44ebe7ceeda3dff6
+/deepseek-ai-dsh-experimental-execution-router/use-this-package:
+  en: 53d8cc419031e345
+  zh: 05ca9613cf6e0535
+/deepseek-ai-dsh-experimental-execution-router/understand-the-implementation:
+  en: d592cdf1cc71b0b5
+  zh: b3d49a7efd462f86
+/deepseek-ai-dsh-experimental-execution-router/further-exploration:
+  en: c8a3001105407501
+  zh: 70c5c8dae0a9487b
+/deepseek-ai-dsh-experimental-execution-router/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-execution-router/model-experience/execution-environment-section:
+  en: 83adf37ce90629a7
+  zh: 80f291f289ec8cca
+/deepseek-ai-dsh-experimental-execution-router/model-experience/execution-environment-section/what-the-model-sees:
+  en: 2eb7dca5fb0ec0c2
+  zh: 79fe714750c541ba
+/deepseek-ai-dsh-experimental-execution-router/model-experience/execution-environment-section/what-the-model-sees/example-environment-section:
+  en: f430a6603710beca
+  zh: 08c4b13f383ca035
+/deepseek-ai-dsh-experimental-execution-router/model-experience/execution-environment-section/token-effect:
+  en: 91fd56167ba05d45
+  zh: 5643da915d3afede
+/deepseek-ai-dsh-experimental-execution-router/model-experience/execution-environment-section/kv-cache-effect:
+  en: 572ec974a5a21143
+  zh: bfa8938de15642aa
+/deepseek-ai-dsh-experimental-execution-router/known-limitations-and-deferred-work:
+  en: 64db9b4abceee914
+  zh: 90ea369e54ea0d7f
+/deepseek-ai-dsh-experimental-execution-router/known-limitations-and-deferred-work/dev-note:
+  en: 3ed867f1c0a84772
+  zh: a83b53d4fe0c5c77

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Geräte-Runner",
+    "description": "Verbindet einen lokalen Entwicklungsrechner ausgehend mit einem Cloud-Hub bei strikter Verzeichnisbegrenzung."
+  }
+}

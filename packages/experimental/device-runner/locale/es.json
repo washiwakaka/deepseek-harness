@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agente de dispositivo",
+    "description": "Conecta una máquina local de desarrollo al hub en la nube con aislamiento estricto de directorios."
+  }
+}

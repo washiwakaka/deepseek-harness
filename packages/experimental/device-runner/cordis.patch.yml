@@ -1,0 +1,27 @@
+# Local device runner overlay over the headless profile.
+# Launch with:
+#   DSH_RUNNER_HUB=http://host:3000 DSH_RUNNER_CODE=XXXX-YYYY DSH_RUNNER_ROOTS=/path/to/repo \
+#     dsh headless --patch packages/experimental/device-runner/cordis.patch.yml
+# Subsequent launches reuse the saved 0600 credentials in $DSH_RUNNER_CONFIG or ~/.dsh-runner/config.json.
+
+- id: headless-startup
+  disabled: true
+
+- id: headless-runner
+  disabled: true
+
+- id: sandbox-policy
+  inject: []
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()
+
+- insert:
+    - id: device-runner
+      name: '@deepseek-ai/dsh-experimental-device-runner'
+      config:
+        configPath: !!js process.env.DSH_RUNNER_CONFIG
+        hubUrl: !!js process.env.DSH_RUNNER_HUB
+        pairingCode: !!js process.env.DSH_RUNNER_CODE
+        deviceName: !!js process.env.DSH_RUNNER_NAME
+        roots: !!js "process.env.DSH_RUNNER_ROOTS ? process.env.DSH_RUNNER_ROOTS.split(',').map(s => s.trim()).filter(Boolean) : undefined"

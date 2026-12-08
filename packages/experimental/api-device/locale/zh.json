@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "设备远程接口",
+    "description": "通过 Typert Remote 暴露本机设备管理、一次性配对码与双模式工作区创建接口。"
+  }
+}

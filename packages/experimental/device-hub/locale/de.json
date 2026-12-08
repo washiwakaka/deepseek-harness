@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Geräte-Hub",
+    "description": "Verwaltet gekoppelte lokale Entwicklungsgeräte, Reverse-WebSocket-Tunnel und Arbeitsbereichsbindungen."
+  }
+}

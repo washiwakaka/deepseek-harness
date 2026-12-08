@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "API remota de dispositivos",
+    "description": "Expõe o gerenciamento de dispositivos pareados, códigos de pareamento e criação de espaços de trabalho."
+  }
+}

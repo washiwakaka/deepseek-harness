@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hub d'appareils",
+    "description": "Gère les appareils de développement locaux appairés, les tunnels WebSocket inverses et les liaisons d'espaces de travail."
+  }
+}

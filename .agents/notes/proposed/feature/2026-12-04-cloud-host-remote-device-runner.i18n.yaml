@@ -1,0 +1,61 @@
+# Bilingual-pair consistency record for 2026-12-04-cloud-host-remote-device-runner.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-04-cloud-host-remote-device-runner.md
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner:
+  en: 3e1e977f91b8a53c
+  zh: 9888881512b626db
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/problem:
+  en: ac4d55d8e3e119ef
+  zh: 0339e5c0b41fa22b
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/proposal:
+  en: e7dd1843a6957d61
+  zh: 390ec7383e07f98b
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/package-topology:
+  en: bafbea433c7121c2
+  zh: 13ab60581bc0cae4
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps:
+  en: 145ec0790b01a653
+  zh: 9721e385a3e67416
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-0-freeze-pre-flight-seams-and-baseline:
+  en: 57905bd63739fafa
+  zh: 28172dd1038dfe6e
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-1-build-deepseek-ai-dsh-experimental-device-protocol:
+  en: f2f0efb493d5a726
+  zh: 34417ec5c38eb5ea
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-2-build-deepseek-ai-dsh-experimental-device-hub-cloud-tunnel-auth-and-adapters:
+  en: 514c482c5b00185b
+  zh: c06736c5e27a82a8
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-3-build-deepseek-ai-dsh-experimental-device-runner-local-developer-cli:
+  en: aaaab41e9852b3c6
+  zh: d1032557b4cbcf0e
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-4-build-deepseek-ai-dsh-experimental-execution-router-routing-facades-and-access-policies:
+  en: dd9e72032522fde8
+  zh: 38c2e73863e624c4
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-5-build-deepseek-ai-dsh-experimental-api-device-typert-remote-api:
+  en: 34b803cbb95c71f9
+  zh: 4205840a623900e8
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-6-build-deepseek-ai-dsh-experimental-client-ui-device-web-ui-across-8-locales:
+  en: df2fdd5bf7d5100e
+  zh: cde59ed87fc92e9a
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-7-wire-overlay-composition-and-collaboration-safeguards:
+  en: 811606523d101fce
+  zh: ee02aafd2b40a753
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-8-real-browser-and-real-runner-end-to-end-verification:
+  en: cf23a04491df9444
+  zh: 88b0d523c9a6091c
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/execution-steps/step-9-hardening-and-phase-2-backlog-deferred-until-phase-1-ships:
+  en: 3db9bd3a2df3fb95
+  zh: dd2f025a7d18aba0
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/security-and-collaboration-matrix:
+  en: 53e3e0944ce1d187
+  zh: bc2c534dae8273b1
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/alternatives-considered:
+  en: b3b62f50805e7ef0
+  zh: 3e450d268df452e7
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/acceptance-criteria:
+  en: 873e2949f84f45cb
+  zh: 76190d9c90803213
+/agent-note-cloud-host-with-reverse-tunnel-local-device-runner/risks:
+  en: c64a5c5b5511116a
+  zh: d3daa1e9e563acac

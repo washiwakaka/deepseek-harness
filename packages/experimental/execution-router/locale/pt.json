@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Roteador de execução",
+    "description": "Roteia sistema de arquivos, subprocessos, sandbox e ferramentas por sessão entre nuvem e dispositivos locais."
+  }
+}

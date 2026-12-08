@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Device hub",
+    "description": "Manage paired local developer devices, reverse WebSocket tunnels, and workspace device bindings."
+  }
+}

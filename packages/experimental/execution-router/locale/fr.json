@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Routeur d'exécution",
+    "description": "Route fichiers, sous-processus, bac à sable et outils par session entre le cloud et les appareils locaux."
+  }
+}

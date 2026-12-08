@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Execution router",
+    "description": "Route filesystem, subprocess, sandbox, working directory, and tools per session between cloud and paired local devices."
+  }
+}

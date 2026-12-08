@@ -977,6 +977,18 @@ describe('Agent terminals', () => {
     expect(() => controller.readScreen(owner(ctx, 'other'), id, { offset: 0, count: 5, maxBytes: 100 })).toThrow('no longer exists')
   })
 
+  it('forwards the Remote invocation context to the session execution provider on create', async () => {
+    const { ctx, controller, agent } = fixture()
+    const extendSpy = vi.spyOn(agent.ctx, 'extend')
+    const invocation = { peer: { id: 'peer-1', principal: { kind: 'owner' } } } as never
+    const callView = ctx.extend({ invocation }).get('terminalController')
+    expect(callView).toBeDefined()
+    const info = await callView!.create(agent, { id: 't-inv' as WebTerminalId, cols: 80, rows: 24 }, signal())
+    expect(info.id).toBe('t-inv')
+    await controller.close(agent, info.id)
+    expect(extendSpy).toHaveBeenCalledWith({ invocation })
+  })
+
   it('streams whole rosters on open, state changes and close until cancellation', async () => {
     const { ctx, controller, agent } = fixture()
     withSandbox(ctx)

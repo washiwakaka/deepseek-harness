@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Geräte-Remote-API",
+    "description": "Stellt Verwaltung gekoppelter Geräte, Einmal-Kopplungscodes und Arbeitsbereichserstellung über Typert bereit."
+  }
+}

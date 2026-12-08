@@ -11,6 +11,9 @@
     { "path": "../identity-oauth-github" },
     { "path": "../api-identity" },
     { "path": "../collaboration" },
-    { "path": "../api-collaboration" }
+    { "path": "../api-collaboration" },
+    { "path": "../device-hub" },
+    { "path": "../execution-router" },
+    { "path": "../api-device" }
   ]
 }

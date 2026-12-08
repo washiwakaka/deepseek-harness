@@ -1,0 +1,20 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../util/home-paths" },
+    { "path": "../../fs/fs" },
+    { "path": "../../fs/fs-patch" },
+    { "path": "../../sandbox/sandbox" },
+    { "path": "../../subprocess/subprocess" },
+    { "path": "../../workspace/workspace" },
+    { "path": "../../host/webserver" },
+    { "path": "../device-protocol" }
+  ]
+}

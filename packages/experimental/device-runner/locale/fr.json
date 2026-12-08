@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent d'appareil",
+    "description": "Connecte une machine de développement locale au hub cloud avec un confinement strict des répertoires."
+  }
+}

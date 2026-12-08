@@ -1,0 +1,31 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../context/file-reference" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/session" },
+    { "path": "../../core/system-prompt" },
+    { "path": "../../core/tools" },
+    { "path": "../../fs/fs" },
+    { "path": "../../fs/fs-local" },
+    { "path": "../../fs/fs-patch" },
+    { "path": "../../sandbox/sandbox" },
+    { "path": "../../sandbox/sandbox-local" },
+    { "path": "../../sandbox/sandbox-policy" },
+    { "path": "../../session/working-directory" },
+    { "path": "../../subprocess/subprocess" },
+    { "path": "../../subprocess/subprocess-local" },
+    { "path": "../../workspace/workspace" },
+    { "path": "../collaboration" },
+    { "path": "../device-hub" },
+    { "path": "../device-protocol" },
+    { "path": "../identity" }
+  ]
+}

@@ -51,7 +51,7 @@ pnpm dsh web --patch packages/experimental/collaboration-profile/cordis.patch.ym
 <details>
 <summary>实现内部 — 点击展开</summary>
 
-本包的运行时内容是 [`cordis.patch.yml`](cordis.patch.yml)。应用到 Web base 之后，该 patch 插入 identity 的 Host/Remote/UI、GitHub 方法插件，再插入 `@deepseek-ai/dsh-experimental-collaboration`、`@deepseek-ai/dsh-experimental-api-collaboration` 和 `@deepseek-ai/dsh-experimental-client-ui-collaboration`。本包没有运行时服务。回车仍走普通 Session prompt；Client UI 包提供额外的「发到房间」控件。
+本包的运行时内容是 [`cordis.patch.yml`](cordis.patch.yml)。应用到 Web base 之后，该 patch 会禁用基础 `fs-sandbox`、`subprocess` 与 `sandbox` 行，并插入 identity 的 Host/Remote/UI、GitHub 方法插件、`@deepseek-ai/dsh-experimental-collaboration`、`@deepseek-ai/dsh-experimental-api-collaboration`、`@deepseek-ai/dsh-experimental-client-ui-collaboration`、`@deepseek-ai/dsh-experimental-device-hub`、`@deepseek-ai/dsh-experimental-execution-router`、`@deepseek-ai/dsh-experimental-api-device` 和 `@deepseek-ai/dsh-experimental-client-ui-device`。本包没有运行时服务。回车仍走普通 Session prompt；Client UI 包提供额外的「发到房间」控件。
 
 | 文件 | 作用 |
 |---|---|
