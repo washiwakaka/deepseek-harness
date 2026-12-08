@@ -39,6 +39,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       class="account"
     >
       <div
+        data-plugin=""
         data-slot="sidebar.account"
         style="display: contents;"
       />
@@ -214,6 +215,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       class="account"
     >
       <div
+        data-plugin=""
         data-slot="sidebar.account"
         style="display: contents;"
       />
@@ -360,6 +362,7 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
       class="account"
     >
       <div
+        data-plugin=""
         data-slot="sidebar.account"
         style="display: contents;"
       />
@@ -535,6 +538,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       class="account"
     >
       <div
+        data-plugin=""
         data-slot="sidebar.account"
         style="display: contents;"
       />
@@ -716,6 +720,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
       class="account"
     >
       <div
+        data-plugin=""
         data-slot="sidebar.account"
         style="display: contents;"
       />

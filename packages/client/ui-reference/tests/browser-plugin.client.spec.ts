@@ -688,7 +688,9 @@ describe('pick and codec', () => {
   it('confirms settled file and folder picks for the picking Session; a drill confirms nothing', async () => {
     const stat = vi.fn<PathStat>(() => new Promise(() => {}))
     const { ctx, source } = await bench(undefined, undefined, {}, {}, stat)
-    const [directory, file] = await source.candidates(session, request(''))
+    const items = await source.candidates(session, request(''))
+    const directory = items.find(item => item.icon === 'folder')
+    const file = items.find(item => item.icon === 'file')
     const folderFace = injectedPresence(ctx, 'folder')
     const fileFace = injectedPresence(ctx, 'file')
     drill(source, directory!)
@@ -707,7 +709,9 @@ describe('pick and codec', () => {
     const { ctx, source, sessions } = await bench(undefined, undefined, {}, {}, stat)
     await sessions.updateSummary(session.sessionId, { cwd: '/workspace' })
     await sessions.setProjection(session.sessionId, 'workingDirectory', '/workspace/.agents/worktrees/w')
-    const [directory, file] = await source.candidates(session, request(''))
+    const items = await source.candidates(session, request(''))
+    const directory = items.find(item => item.icon === 'folder')
+    const file = items.find(item => item.icon === 'file')
     expect(pick(source, directory!)).toEqual({
       insert: {
         source: 'reference',
@@ -728,7 +732,8 @@ describe('pick and codec', () => {
     })
     expect(drill(source, directory!)).toEqual({ text: '@src/', continue: true })
     // A settled quoted folder closes the quote that its listed spelling leaves open for a descent.
-    const [quotedDirectory] = await source.candidates(session, request('', { quoted: true }))
+    const quotedItems = await source.candidates(session, request('', { quoted: true }))
+    const quotedDirectory = quotedItems.find(item => item.icon === 'folder')
     expect(pick(source, quotedDirectory!)).toMatchObject({ insert: { ref: '@"/workspace/.agents/worktrees/w/src/"' } })
     // The sent echo carries the absolute path, so that path is the one confirmed.
     expect(injectedPresence(ctx, 'folder')(session.sessionId).keyedHooks
@@ -741,7 +746,8 @@ describe('pick and codec', () => {
   it('keeps the listed spelling when the absolute path cannot be written as a mention', async () => {
     const { source, sessions } = await bench()
     await sessions.updateSummary(session.sessionId, { cwd: '/work"space' })
-    const [directory] = await source.candidates(session, request(''))
+    const items = await source.candidates(session, request(''))
+    const directory = items.find(item => item.icon === 'folder')
     expect(pick(source, directory!)).toMatchObject({ insert: { ref: '@src/', clipboardText: '@src/' } })
   })
 
