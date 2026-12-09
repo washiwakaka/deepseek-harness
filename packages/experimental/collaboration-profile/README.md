@@ -41,7 +41,7 @@ On a contributor checkout, source-launch still accepts the same patch file:
 pnpm dsh web --patch packages/experimental/collaboration-profile/cordis.patch.yml
 ```
 
-The layer mounts identity plus collaboration, with `actors: []`, seed `lines` Core and Guest, Config `admins: [admin]`, and the GitHub method plugin after identity. Register username `admin` from the sidebar chip above New session to become admin, then join a line and choose models. That admin sees every user, line, and Session, and can promote later users in the account panel. Default Web isolation must still reject these rows until the bundle is enabled.
+The layer mounts identity plus collaboration, with `actors: []`, seed `lines` Core and Guest, Config `admins: [superadmin]`, demo `seedAccounts` (`superadmin / Superadmin123` and `admin / Admin12345`), and the GitHub method plugin after identity. Sign in from the sidebar chip above New session (change the seed passwords before public deployment), join a line, and choose models. Admins see every user, line, and Session, and can manage users and workspaces in the account panel. Default Web isolation still rejects these rows until the bundle is enabled.
 
 -----
 
@@ -51,7 +51,7 @@ The layer mounts identity plus collaboration, with `actors: []`, seed `lines` Co
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The package's runtime content is [`cordis.patch.yml`](cordis.patch.yml). Applied after the Web base, the patch disables the base `fs-sandbox`, `subprocess`, and `sandbox` rows and inserts identity Host/Remote/UI, the GitHub method plugin, `@deepseek-ai/dsh-experimental-collaboration`, `@deepseek-ai/dsh-experimental-api-collaboration`, `@deepseek-ai/dsh-experimental-client-ui-collaboration`, `@deepseek-ai/dsh-experimental-device-hub`, `@deepseek-ai/dsh-experimental-execution-router`, `@deepseek-ai/dsh-experimental-api-device`, and `@deepseek-ai/dsh-experimental-client-ui-device`. This package has no runtime service. Enter still uses the ordinary Session prompt; the Client UI package owns the extra Post to room control.
+The package's runtime content is [`cordis.patch.yml`](cordis.patch.yml). Applied after the Web base, the patch disables the base `fs-sandbox`, `subprocess`, `sandbox`, and `file-reference-local` rows and inserts identity Host/Remote/UI, the GitHub method plugin, `@deepseek-ai/dsh-experimental-collaboration`, `@deepseek-ai/dsh-experimental-api-collaboration`, `@deepseek-ai/dsh-experimental-client-ui-collaboration`, `@deepseek-ai/dsh-experimental-device-hub`, `@deepseek-ai/dsh-experimental-execution-router`, `@deepseek-ai/dsh-experimental-api-device`, and `@deepseek-ai/dsh-experimental-client-ui-device`. This package has no runtime service. The Client UI package owns composer send routing (`decideRoomSendRoute`), room posting, `@` branch chips, and explicit branch publishing.
 
 | File | Role |
 |---|---|
@@ -89,7 +89,7 @@ No direct effect.
 
 - **Opt-in only** — the package ships with the installation switched off; no shipped CLI, Web, SDK, ACP, or Python profile enables it.
 - **Base profile required** — the patch depends on row ids supplied by the Web base; it is not a standalone profile.
-- Composer Enter still follows up the room Agent; Post to room owns `@` chips.
+- **Attachments in room posts** — attachments are not yet supported on collaboration-room posts; remove attachments before posting.
 - GitHub authorization is not implemented; the method plugin only advertises `kind: 'oauth'`.
 
 <a id="dev-note"></a>

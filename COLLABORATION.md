@@ -148,9 +148,14 @@ At the start of each turn, `execution-router` resolves the Session's workspace b
 | **Dual-Mode Execution & Tunnel** | `device-protocol`, `device-hub`, `device-runner`, `execution-router`, `api-device`, `client-ui-device` | Tunnel wire protocol, cloud pairing & WSS hub, standalone local runner (`root-fence`, `bash-detect`, `RunnerMcpRelay`), `AsyncLocalStorage`-backed per-session execution router, and device/workspace management UI |
 | **Profile Bundle** | `collaboration-profile` | Supplies `cordis.patch.yml` to disable default local providers and compose all plugins above in order |
 
-## 6. Quick Start (Tag: `dawang-v0.2.3-collab.1`)
+## 6. Installation & Launch Guide (Tag: `dawang-v0.2.3-collab.1`)
 
-### 6.1 Check out the preview tag and build
+### 6.1 Prerequisites
+
+- Node.js `^24.22.3 || >=26.13.1` and `pnpm`
+- At least one working LLM provider API key (for example `DEEPSEEK_API_KEY` in the environment or root `.env`, or configured in Web **Settings** after launch)
+
+### 6.2 Install and launch from source (recommended)
 
 ```sh
 git clone https://github.com/washiwakaka/deepseek-harness.git
@@ -158,25 +163,48 @@ cd deepseek-harness
 git checkout dawang-v0.2.3-collab.1
 pnpm install
 pnpm run build
-```
-
-### 6.2 Launch Web with collaboration and dual-mode execution routing
-
-```sh
 pnpm dsh web --patch packages/experimental/collaboration-profile/cordis.patch.yml
 ```
 
-`cordis.patch.yml` includes demo seed accounts (`superadmin / Superadmin123` and `admin / Admin12345`) for quick local verification. Change these default passwords before exposing a deployment publicly.
+The server listens on `http://127.0.0.1:3080` by default (pass `--host`, `--port`, or `--no-open` as needed). To add the bundle to an already initialized Web profile instead:
 
-### 6.3 Bundle and run `dsh-runner.mjs` on a developer machine
+```sh
+dsh plugin --profile web add @deepseek-ai/dsh-experimental-collaboration-profile
+```
 
-Build a relocatable single-file local runner (no monorepo checkout required on developer laptops):
+`cordis.patch.yml` includes two demo seed accounts synchronized on boot (change both passwords before exposing any deployment publicly):
+
+- `superadmin` / `Superadmin123` (non-demotable seed super admin with full Settings, Plugin, and Account management permissions)
+- `admin` / `Admin12345` (administrator account)
+
+## 7. Step-by-Step User Guide
+
+### 7.1 Sign in, connect models, and configure business lines
+
+1. **Sign in as administrator**: open the Web UI, click the **Sign in** chip above **New session** in the left sidebar, and sign in with `superadmin` / `Superadmin123` inside the **Account** modal (teammates can switch to the **Register** tab to create their own accounts and later update passwords under **Change password**).
+2. **Connect model providers**: open **Settings** and configure your LLM providers (e.g., DeepSeek or OpenAI-compatible endpoints).
+3. **Join a business line and choose `@` models**: reopen the **Account** modal from the sidebar chip:
+   - Under **Business lines**, `Core` and `Guest` are seeded by default (you can also click **Create business line**, rename, or delete lines).
+   - Click **Join**, then click **Use this line**.
+   - Under **Available models**, check the models allowed for `@` mentions on that line (checking all removes restrictions).
+4. **Grant member capabilities (admin)**: under **Users**, admins can toggle **Admin**, **Workspace**, **Terminal**, **MCP**, and **Cordis** capabilities per user, or click **Disable**, **Enable**, and **Reset password**.
+
+### 7.2 Create Workspaces: Pure Cloud vs. Local Repository
+
+Click **Local devices** in the left sidebar to open the **Local devices and workspaces** modal:
+
+- **Mode A: Pure cloud workspace (product, design, operations, general discussion)**
+  1. Switch to the **New workspace** tab.
+  2. Under **Cloud workspace**, enter an optional title and click **Create cloud workspace**.
+  3. All sessions in this workspace automatically hide local filesystem, shell, terminal, and device MCP tools while keeping cloud and remote MCP tools available.
+- **Mode B: Attach local repository (engineering)**
+  1. Switch to the **Local devices** tab and click **Pair new device** to issue a 5-minute single-use pairing code (`DSH-XXXX-XXXX`).
+  2. Start the local runner on the developer's machine using either method:
+     - **Option 1 (recommended standalone single-file bundle, no monorepo clone required on the laptop)**: build `dist/dsh-device-runner/dsh-runner.mjs` once and run it on the developer machine:
 
 ```sh
 pnpm exec tsx scripts/build-device-runner-bundle.ts --out dist/dsh-device-runner
 ```
-
-Open the Devices panel in the cloud Web UI to issue a 5-minute one-time pairing code (`DSH-XXXX-XXXX`), then pair once and start the outbound reverse tunnel (writes mode `0600` credentials to `~/.dsh-runner/config.json`):
 
 ```sh
 DSH_RUNNER_HUB=https://your-dsh-host.example.com \
@@ -186,8 +214,36 @@ DSH_RUNNER_NAME=dev-laptop \
 node dist/dsh-device-runner/dsh-runner.mjs
 ```
 
-Subsequent launches reuse the stored `0600` credentials automatically:
+     - **Option 2 (from an existing DSH source checkout)**: copy the command shown in the modal:
 
 ```sh
-node dist/dsh-device-runner/dsh-runner.mjs
+DSH_RUNNER_HUB=https://your-dsh-host.example.com \
+DSH_RUNNER_CODE=DSH-XXXX-XXXX \
+DSH_RUNNER_ROOTS=/path/to/your/repo \
+dsh headless --patch packages/experimental/device-runner/cordis.patch.yml
 ```
+
+     After pairing succeeds, credentials are written with mode `0600` to `~/.dsh-runner/config.json`. Subsequent restarts require no pairing code—simply run `node dist/dsh-device-runner/dsh-runner.mjs`.
+  3. Confirm the device shows **Online** (along with authorized roots and detected shell) under **Local devices**, then switch to **New workspace**.
+  4. Under **Attach local repository**, select the online device, browse to the target folder via **Open** / **Up**, enter an optional title, and click **Create device workspace**.
+  5. Sessions in that workspace display the **Local device online: {device}** badge; agent file edits and shell commands route through the reverse tunnel into your authorized local folder. Use **Unbind** under **Paired device workspaces** or **Revoke** under **Local devices** at any time.
+
+### 7.3 Collaboration Rooms: Invite Peers, Fork `@model` Branches, and Publish
+
+1. **Start solo**: create a new session in any workspace; before inviting anyone, plain messages talk directly to the main model.
+2. **Invite teammates to form a room**: type `@` in the composer, pick a teammate under **People**, and send. The session becomes a **Collaboration room** visible in the invited teammate's sidebar once signed in.
+3. **Human chat without LLM noise**: once 2+ occupants are in the room, messages without `@model` post via **Post to room** as human-only chat (no model call, zero tokens). Use **Send with room** whenever you want to send the latest room transcript directly to the room's main model.
+4. **Fork private branches via `@model`**:
+   - Type `@` and pick one or more entries under **Models** (labeled **Room model · replies here** or **Opens a branch**); optionally choose a different target workspace beside the composer (defaults to **Follow room workspace**).
+   - Sending incrementally compiles new room discussion since the branch watermark and forks a private child Session visible only to the requester.
+   - Click **Open branch: {label}** beneath the message to iterate privately, switch that branch's **Workspace** in the header, or `@` another model to open a nested sub-branch for cross-checking (mentioning humans is blocked inside branches).
+5. **Publish curated results back**: once verified, click **Publish this answer to the room** on a specific reply (or **Push to room** / **Push to branch** in the header for the latest reply) so only that curated result enters the shared room or parent branch.
+6. **Occupancy and guest safety**:
+   - Occupants can click **Leave room** (the creator may leave once no other occupants remain), and creators can remove others via **Remove {name} from the room**.
+   - On a paired device workspace, the device owner has full file and shell access, while non-owner room guests are hard-denied all write and execution tools to protect the owner's local code.
+
+### 7.4 Known Boundaries
+
+- Collaboration room posts do not yet support file attachments (the UI prompts to remove attachments before posting).
+- `identity-oauth-github` currently only advertises `{ id: 'github', kind: 'oauth' }` in the sign-in method registry; GitHub OAuth callback authorization is not yet implemented.
+- On Windows, `device-runner` prefers Git Bash and falls back to `pwsh`/`powershell`; packaged one-click native SEA installers remain deferred.
