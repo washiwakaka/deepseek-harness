@@ -84,12 +84,16 @@ export function repositoryVersion(root: string): string {
   return manifest.version
 }
 
+/** Buffer ceiling for `git status` output before falling back to dirty detection on stdout overflow. */
+const GIT_STATUS_MAX_BUFFER = 64 * 1024 * 1024
+
 /**
  * Read whether Git reports any staged, unstaged, untracked, or submodule change.
  * @param root - repository root whose worktree is inspected.
+ * @param maxBuffer - byte limit for `git status` output; defaults to 64 MiB.
  * @returns true or false inside a Git worktree; undefined without Git metadata.
  */
-export function repositoryGitDirty(root: string): boolean | undefined {
+export function repositoryGitDirty(root: string, maxBuffer: number = GIT_STATUS_MAX_BUFFER): boolean | undefined {
   const probe = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
     cwd: root,
     encoding: 'utf8',
@@ -100,9 +104,14 @@ export function repositoryGitDirty(root: string): boolean | undefined {
   const status = spawnSync('git', ['status', '--porcelain=v1', '--untracked-files=normal'], {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  if (status.error !== undefined) throw status.error
+  if (status.error !== undefined) {
+    const code = (status.error as NodeJS.ErrnoException).code
+    if (code === 'ENOBUFS' && status.stdout.length > 0 && status.stderr === '') return true
+    throw status.error
+  }
   if (status.status !== 0) {
     throw new Error(`git status failed in ${root}: ${status.stderr.trim() || String(status.status)}`)
   }

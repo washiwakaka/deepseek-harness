@@ -237,6 +237,12 @@ describe('client build environment', () => {
     expect(repositoryGitDirty(fixtureRoot)).toBe(true)
   })
 
+  it('reports dirty instead of throwing ENOBUFS when git status output exceeds maxBuffer', () => {
+    const fixtureRoot = repositoryFixture()
+    write(join(fixtureRoot, 'a-long-untracked-file-name-for-buffer-overflow.txt'), 'dirty\n')
+    expect(repositoryGitDirty(fixtureRoot, 8)).toBe(true)
+  })
+
   it('omits dirty metadata when repository metadata is unavailable', () => {
     const fixtureRoot = mkdtempSync(join(tmpdir(), 'dsh-client-build-no-git-'))
     roots.push(fixtureRoot)
