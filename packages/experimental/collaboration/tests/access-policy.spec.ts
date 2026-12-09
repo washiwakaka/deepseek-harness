@@ -328,6 +328,12 @@ describe('local-identity session access policy', () => {
       'settings/update',
       'settings/mutate',
       'settings/replace',
+      'models/catalog',
+      'models/initializeDefaultModel',
+      'llm/listProviders',
+      'llm/listConfigurableProviders',
+      'llm/discoverModels',
+      'desktopFiles/canOpen',
     ]))
     expect(actionsOf(policy, ALICE, 'global')).not.toEqual(expect.arrayContaining([
       'identity/createLine',
@@ -435,7 +441,7 @@ describe('local-identity session access policy', () => {
       'terminal/create',
       'goals/create',
       'messageFeedback/put',
-      'subagent/prompt',
+      'subagents/prompt',
       'actionCards/act',
       'fileReferences/list',
       'dynamicCordisRunner/stopFromPanel',
